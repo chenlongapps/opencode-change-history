@@ -1,12 +1,14 @@
 import { useTerminalDimensions } from "@opentui/solid"
+import type { ScrollBoxRenderable } from "@opentui/core"
 import { batch, createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import type { FileHistory, History } from "../core/types"
 import { createExplorer, Explorer, sortFiles } from "./explorer"
+import { DiffView } from "./diff-view"
+import { HistoryNav } from "./history-nav"
 import {
-  Counts, countLabels, HistoryStatus, KeyHints, leftClick, pathLabel, pathTail, plural, Totals, useHistory,
-  type Context, type HistoryProps,
+  Counts, countLabels, countsWidth, HistoryStatus, KeyHints, leftClick, pathLabel, pathTail, Summary, Totals, useHistory,
+  type Context, type Hint, type HistoryProps,
 } from "./presentation"
-import { FileTimeline } from "./timeline"
 
 function Ratio(props: { context: Context; history: History }) {
   const theme = () => props.context.theme
@@ -68,8 +70,8 @@ export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => 
               const [hover, setHover] = createSignal(false)
               const counts = countLabels(file)
               const name = createMemo(() => {
-                const budget = width() - (counts.added.length + counts.removed.length)
-                  - Number(!!counts.added && !!counts.removed) - Number(!!counts.added || !!counts.removed)
+                 const cells = countsWidth(counts)
+                 const budget = width() - cells - Number(cells > 0)
                 return pathTail(pathLabel(file.path, ready()?.directory ?? ""), budget)
               })
               const split = () => name().lastIndexOf("/") + 1
@@ -81,7 +83,7 @@ export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => 
                   <text flexShrink={1} minWidth={0} wrapMode="none" selectable={false} fg={theme().text.base}>
                     <span style={{ fg: theme().text.muted }}>{name().slice(0, split())}</span>{name().slice(split())}
                   </text>
-                  <Counts context={props.context} stats={file} />
+                   <Show when={countsWidth(counts)}><Counts context={props.context} stats={file} /></Show>
                 </box>
               )
             }}
@@ -94,38 +96,59 @@ export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => 
 }
 
 const noFiles: readonly FileHistory[] = []
+const panes = ["files", "history", "diff"] as const
+type Pane = (typeof panes)[number]
 
 export function ChangesDialog(props: HistoryProps & { request?: { path: string }; close: () => void; refresh: () => void }) {
   const theme = () => props.context.theme
   const dimensions = useTerminalDimensions()
-  const height = () => Math.max(1, Math.min(40, dimensions().height - Math.max(2, Math.floor(dimensions().height / 6))))
+  const height = () => Math.max(1, dimensions().height - Math.max(2, Math.floor(dimensions().height / 6)))
   const [width, setWidth] = createSignal(0)
   const wide = () => width() >= 74
+  const [detailWidth, setDetailWidth] = createSignal(0)
   const ready = useHistory(() => props.state, true)
   const history = () => ready()?.history
   const files = () => history()?.files ?? noFiles
   const directory = () => ready()?.directory ?? ""
   const model = createExplorer(files, directory)
   const [path, setPath] = createSignal<string>()
-  const [pane, setPane] = createSignal<"files" | "history">("files")
+  const [pane, setPane] = createSignal<Pane>()
   const [reveal, setReveal] = createSignal<{ path: string }>()
+  const [selection, setSelection] = createSignal<{ path: string; id: string }>()
   const file = createMemo(() => files().find((item) => item.path === path()))
-  const focused = () => file() ? pane() : "files"
+  const selected = createMemo(() => {
+    const current = file()
+    if (!current) return -1
+    const saved = selection()
+    const index = saved?.path === current.path ? current.changes.findIndex((change) => change.id === saved.id) : -1
+    return index >= 0 ? index : current.changes.length - 1
+  })
+  const change = () => file()?.changes[selected()]
+  const focused = () => file() ? pane() ?? (wide() ? "files" : "history") : "files"
   const focusFiles = () => setPane("files")
   const focusHistory = () => setPane("history")
+  const focusDiff = () => setPane("diff")
+  let diffScroll: ScrollBoxRenderable | undefined
 
-  function open(path: string, fromKeyboard: boolean) {
-    setPath(path)
-    if (!wide() || fromKeyboard) focusHistory()
+  function preview(next: string | undefined) {
+    if (next === path()) return
+    batch(() => {
+      setPath(next)
+      setSelection(undefined)
+    })
+  }
+
+  function open(next: string) {
+    preview(next)
+    if (!wide()) focusHistory()
   }
 
   createEffect(on(files, (current) => {
     if (current.some((file) => file.path === path())) return
-    const next = model.sorted()[0]?.path
+    const next = model.defaultPath()
     batch(() => {
-      if (next && path() === undefined) model.reveal(next)
-      setPath(next)
-      focusFiles()
+      if (next) model.reveal(next, false)
+      preview(next)
     })
   }))
 
@@ -134,77 +157,113 @@ export function ChangesDialog(props: HistoryProps & { request?: { path: string }
     batch(() => {
       model.reveal(request.path)
       setReveal(request)
-      setPath(request.path)
+      preview(request.path)
       focusHistory()
     })
   }))
 
-  function switchPane() {
-    if (focused() === "history") focusFiles()
-    else if (file()) focusHistory()
+  function switchPane(step: number) {
+    if (!file()) return
+    setPane(panes[(panes.indexOf(focused()) + step + panes.length) % panes.length])
   }
+
+  function selectEdit(index: number) {
+    const current = file()
+    const next = current?.changes[index]
+    if (current && next) setSelection({ path: current.path, id: next.id })
+  }
+
+  // Remember even the implicit latest choice so a refresh can preserve that record.
+  createEffect(() => {
+    const current = change()
+    if (current && selection()?.id !== current.id) setSelection({ path: current.path, id: current.id })
+  })
 
   props.context.keymap.layer(() => ({
     mode: "modal",
     priority: 10,
     commands: [
-      { bind: "tab", run: switchPane },
-      { bind: "shift+tab", run: switchPane },
+      { bind: "tab", run: () => switchPane(1) },
+      { bind: "shift+tab", run: () => switchPane(-1) },
       { bind: "r", run: () => props.refresh() },
     ],
   }))
 
+  const hints = (): Hint[] => {
+    const label = props.state.status === "loading" && history() ? "Refreshing…" : "Refresh"
+    const compact = width() < 48
+    const items: Hint[] = [["r", compact ? "" : label, props.refresh]]
+    if (!file()) return items
+    items.unshift(["Tab", compact ? "" : "Focus", () => switchPane(1)])
+    if (focused() === "diff") items.unshift(["↑↓/←→", compact ? "" : "Pan", focusDiff])
+    else {
+      if (wide() || focused() === "history") items.unshift(["←→", "History", focusHistory])
+      if (wide() || focused() === "files") items.unshift(["↑↓", "Files", focusFiles])
+      if (!wide() && focused() === "files" && width() >= 30) items.splice(1, 0, ["Enter", "Open"])
+    }
+    if (width() >= 62) items.push(["PgUp/PgDn", "Scroll"])
+    return items
+  }
+
   return (
-    <box width="100%" height={height()} paddingX={3} paddingBottom={1} gap={1} overflow="hidden">
+    <box width="100%" height={height()} paddingX={dimensions().width >= 60 ? 3 : 1}
+      paddingBottom={height() >= 16 ? 1 : 0} gap={height() >= 16 ? 1 : 0} overflow="hidden">
       <box flexShrink={0}>
         <box flexDirection="row" justifyContent="space-between">
-          <text fg={theme().text.base}><b>Change history</b></text>
-          <text fg={theme().text.muted} selectable={false} onMouseUp={leftClick(props.close)}>esc</text>
+          <text minWidth={0} flexShrink={1} wrapMode="none" truncate fg={theme().text.base}><b>Change history</b></text>
+          <text flexShrink={0} fg={theme().text.muted} selectable={false} onMouseUp={leftClick(props.close)}>esc</text>
         </box>
         <Show when={history()}>
-          {(summary) => (
-            <box flexDirection="row" flexWrap="wrap" columnGap={2}>
-              <text fg={theme().text.muted}>{plural(summary().files.length, "file")}</text>
-              <Totals context={props.context} stats={summary()} />
-              <Ratio context={props.context} history={summary()} />
-            </box>
-          )}
+          {(summary) => <Summary context={props.context} stats={summary()} files={summary().files.length} width={width()} />}
         </Show>
-        <HistoryStatus context={props.context} state={props.state} history={history()} />
+        <HistoryStatus context={props.context} state={props.state} history={history()} compact />
       </box>
       <box flexGrow={1} minHeight={0} flexDirection="row" gap={2} overflow="hidden"
         onSizeChange={function () { setWidth(this.width) }}>
         {/* Keep both scrollboxes mounted when navigating the single-column view. */}
-        <box position={wide() ? "relative" : "absolute"} left={0} top={0}
-          width={wide() ? 27 : "100%"} height="100%" flexShrink={0} visible={wide() || focused() === "files"}>
-          <Explorer context={props.context} model={model} request={reveal()} activePath={file()?.path}
-            focused={focused() === "files"} focus={focusFiles} open={open}
-            preview={(path) => { if (wide()) setPath(path) }} />
+        <box position={wide() ? "relative" : "absolute"} left={0} top={0} overflow="hidden"
+          width={wide() ? Math.floor(width() / 3) : "100%"} height="100%" flexShrink={0}
+          visible={wide() || focused() === "files"}>
+          <Explorer context={props.context} model={model} activePath={file()?.path}
+            focused={focused() === "files"} focus={focusFiles} open={open} preview={preview} />
         </box>
         <box position={wide() ? "relative" : "absolute"} left={0} top={0} width={wide() ? undefined : "100%"}
-          height="100%" flexGrow={1} minWidth={0} visible={wide() || focused() === "history"}>
-          <Show when={file()?.path} keyed fallback={
-            <Show when={files().length}>
-              <text fg={theme().text.muted}>Select a file to view its history.</text>
-            </Show>
-          }>
-            {(_path) => (
-              <FileTimeline context={props.context} file={file()!} directory={directory()} showBack={!wide()}
-                focused={focused() === "history"} focus={focusHistory} back={focusFiles} />
+          height="100%" flexGrow={1} minWidth={0} overflow="hidden" visible={wide() || focused() !== "files"}
+          onSizeChange={function () { setDetailWidth(this.width) }}>
+          <Show when={file()}>
+            {(current) => (
+              <box flexShrink={0} overflow="hidden">
+                <box flexDirection="row" justifyContent="space-between" height={1} gap={1}>
+                  <text flexGrow={1} minWidth={0} wrapMode="none" fg={theme().text.base}>
+                    <b>{pathTail(pathLabel(current().path, directory()), detailWidth() - (wide() ? 0 : 8))}</b>
+                  </text>
+                  <Show when={!wide()}>
+                    <text flexShrink={0} wrapMode="none" selectable={false} fg={theme().text.feedback.info.base}
+                      onMouseUp={leftClick(focusFiles)}>‹ Files</text>
+                  </Show>
+                </box>
+                <Summary context={props.context} stats={current()} width={detailWidth()} />
+              </box>
+            )}
+          </Show>
+          <Show when={change()}>
+            {(record) => (
+              <>
+                <HistoryNav context={props.context} change={record()} selected={selected()} count={file()!.changes.length}
+                  select={selectEdit} page={(delta) => diffScroll?.scrollBy(delta, "viewport")}
+                  focused={focused() === "history"} focus={focusHistory} />
+                <box flexGrow={1} minHeight={0} overflow="hidden" border={["top"]}
+                  borderColor={focused() === "diff" ? theme().text.feedback.info.base : theme().border.base}>
+                  <DiffView context={props.context} change={record()} directory={directory()}
+                    focused={focused() === "diff"} focus={focusDiff} scrollRef={(node) => { diffScroll = node }} />
+                </box>
+              </>
             )}
           </Show>
         </box>
       </box>
       <Show when={height() >= 9}>
-        <KeyHints context={props.context} items={[
-          ...(files().length ? [
-            ["↑↓", "Select"],
-            ["Enter", focused() === "history" ? "Diff" : "Open"],
-            ["Tab", wide() ? "Focus" : focused() === "history" ? "Files" : "History", switchPane],
-            ["PgUp/PgDn", "Scroll"],
-          ] as const : []),
-          ["r", props.state.status === "loading" && history() ? "Refreshing…" : "Refresh", props.refresh],
-        ]} />
+        <KeyHints context={props.context} items={hints()} singleLine />
       </Show>
     </box>
   )
