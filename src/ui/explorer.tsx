@@ -1,11 +1,9 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import type { ScrollBoxRenderable } from "@opentui/core"
-import type { PanelInput } from "@opencode/plugin/tui/context"
 import { relativeLabel } from "../core/paths"
-import type { FileHistory, History } from "../core/types"
+import type { FileHistory } from "../core/types"
 import {
-  Counts, countColumns, HistoryStatus, inline, KeyHints, leftClick, pathTail, plural, Totals,
-  type Hint, type HistoryProps,
+  Counts, countColumns, countLabels, inline, keepScrollPosition, KeyHints, leftClick, pathTail, type PaneProps,
 } from "./presentation"
 
 const sortModes = ["Recent", "Path", "Known lines"] as const
@@ -126,27 +124,28 @@ export function createExplorer(files: () => readonly FileHistory[], directory: (
   }
 
   return {
-    mode, sort, entries, rows, selected, select, reveal, collapsed, toggleFolder, toggleMode,
+    mode, sort, sorted, entries, rows, selected, select, reveal, collapsed, toggleFolder, toggleMode,
     cycleSort: () => setSort((current) => sortModes[(sortModes.indexOf(current) + 1) % sortModes.length]),
   }
 }
 
-export function Explorer(props: HistoryProps & {
-  panel: PanelInput
+export function Explorer(props: PaneProps & {
   model: ReturnType<typeof createExplorer>
-  history?: History
-  scrollTop: number
-  revealSelection: boolean
-  open: (path: string, scrollTop: number) => void
-  actions: readonly Hint[]
+  activePath?: string
+  request?: { path: string }
+  preview: (path: string) => void
+  open: (path: string, fromKeyboard: boolean) => void
 }) {
   const model = props.model
   const theme = () => props.context.theme
-  const maxWidth = () => model.mode() === "Tree" ? 56 : 68
-  const [viewportWidth, setViewportWidth] = createSignal<number>()
-  const width = () => viewportWidth() ?? Math.max(1, Math.min(maxWidth(), props.panel.width - 3))
-  const columns = createMemo(() => countColumns(props.history?.files ?? [], width()))
+  const [width, setWidth] = createSignal(0)
+  const columns = createMemo(() => width() >= 40 ? countColumns(model.sorted(), width()) : undefined)
+  const ids = createMemo(() => [...model.entries().keys()])
   let scroll: ScrollBoxRenderable | undefined
+  keepScrollPosition(ids, () => scroll)
+  createEffect(on(() => props.request, (request) => {
+    if (request) scroll?.scrollChildIntoView(fileID(request.path))
+  }))
 
   function revealSelection() {
     const row = model.selected()
@@ -157,6 +156,7 @@ export function Explorer(props: HistoryProps & {
     if (!row) return
     model.select(row.id)
     revealSelection()
+    if (row.kind === "file") props.preview(row.file.path)
   }
 
   function move(delta: number) {
@@ -165,11 +165,11 @@ export function Explorer(props: HistoryProps & {
     select(rows[Math.max(0, Math.min(rows.length - 1, index + delta))])
   }
 
-  function activate(row = model.selected()) {
+  function activate(row = model.selected(), fromKeyboard = false) {
     if (!row) return
     select(row)
     if (row.kind === "folder") model.toggleFolder(row)
-    else props.open(row.file.path, scroll?.scrollTop ?? 0)
+    else props.open(row.file.path, fromKeyboard)
   }
 
   function left() {
@@ -187,19 +187,19 @@ export function Explorer(props: HistoryProps & {
   }
 
   function changeView(action: () => void) {
-    props.panel.focus()
+    props.focus()
     action()
     revealSelection()
   }
 
   props.context.keymap.layer(() => ({
-    enabled: () => props.panel.focused,
+    mode: "modal",
+    enabled: () => props.focused,
     priority: 10,
     commands: [
       { bind: "up", run: () => move(-1) },
       { bind: "down", run: () => move(1) },
-      { bind: "enter", run: () => activate() },
-      { bind: "escape", run: () => props.panel.close() },
+      { bind: "enter", run: () => activate(model.selected(), true) },
       { bind: "left", run: left },
       { bind: "right", run: right },
       { bind: "pageup", run: () => scroll?.scrollBy(-1, "viewport") },
@@ -210,56 +210,60 @@ export function Explorer(props: HistoryProps & {
   }))
 
   return (
-    <box width="100%" maxWidth={maxWidth()} flexGrow={1} minHeight={0}>
-      <box flexShrink={0} paddingBottom={1}>
-        <box flexDirection="row" gap={2} alignItems="center">
-          <text fg={theme().text.base}><b>Changes</b></text>
-          <Show when={props.history}>
-            {(history) => <text fg={theme().text.muted}>{plural(history().files.length, "file")}</text>}
-          </Show>
-        </box>
-        <Show when={props.history?.files.length ? props.history : undefined}>
-          {(history) => <Totals context={props.context} stats={history()} />}
+    <box flexGrow={1} minHeight={0} onMouseDown={leftClick(props.focus)}>
+      <box flexDirection="row" justifyContent="space-between" flexShrink={0}>
+        <text fg={props.focused ? theme().text.feedback.info.base : theme().text.muted}><b>Files</b></text>
+        <Show when={model.rows().length}>
+          <KeyHints context={props.context} items={[
+            ["v", model.mode(), () => changeView(model.toggleMode)],
+            ["s", model.sort(), () => changeView(model.cycleSort)],
+          ]} />
         </Show>
-        <HistoryStatus context={props.context} state={props.state} history={props.history} />
       </box>
-      <scrollbox flexGrow={1} minHeight={0} scrollX={false}
+      <scrollbox flexGrow={1} minHeight={0} scrollX={false} focusable={false}
         horizontalScrollbarOptions={{ visible: false }}
         verticalScrollbarOptions={{ trackOptions: { foregroundColor: theme().scrollbar.base } }}
         ref={(node) => {
           scroll = node
-          node.viewport.onSizeChange = () => setViewportWidth(node.viewport.width)
-          node.afterLayout(() => {
-            if (props.scrollTop) node.scrollTop = props.scrollTop
-            if (props.revealSelection) revealSelection()
-          })
+          node.viewport.onSizeChange = () => setWidth(node.viewport.width)
         }}>
-        <For each={[...model.entries().keys()]}>
+        <For each={ids()}>
           {(id) => {
             const initial = model.entries().get(id)!
             const row = () => model.entries().get(id) ?? initial
             const selected = () => model.selected()?.id === id
+            const active = () => props.activePath !== undefined && id === fileID(props.activePath)
             const [hover, setHover] = createSignal(false)
             const indent = () => model.mode() === "Tree" ? Math.min(row().depth * 2, Math.floor(width() / 5)) : 0
             const name = () => {
               const current = row()
               return inline(current.kind === "file" && model.mode() === "List" ? current.label : current.name)
             }
-            const nameWidth = () => width() - indent() - 7 - columns().added - columns().removed
             const file = () => {
               const current = row()
               return current.kind === "file" ? current.file : undefined
             }
+            const labelWidth = () => width() - indent() - 5
+            const countsWidth = createMemo(() => {
+              const item = file()
+              if (!item) return 0
+              const fixed = columns()
+              if (fixed) return fixed.added + fixed.removed + 2
+              const { added, removed } = countLabels(item)
+              if (!added && !removed) return 0
+              const cells = added.length + removed.length + Number(!!added && !!removed) + 1
+              return labelWidth() - cells >= Math.min(12, Bun.stringWidth(name())) ? cells : 0
+            })
             return (
               <box id={id} height={1} flexShrink={0} flexDirection="row" gap={1} paddingRight={1}
                 onMouseOver={() => setHover(true)} onMouseOut={() => setHover(false)}
-                backgroundColor={selected() ? theme().background.raised.base : hover() ? theme().background.raised.high : undefined}
+                backgroundColor={selected() || active() ? theme().background.raised.base : hover() ? theme().background.raised.high : undefined}
                 onMouseUp={leftClick(() => {
-                  props.panel.focus()
+                  props.focus()
                   activate(row())
                 })}>
-                <text width={1} flexShrink={0} selectable={false} fg={props.panel.focused ? theme().text.feedback.info.base : theme().text.muted}>
-                  {selected() ? "▏" : " "}
+                <text width={1} flexShrink={0} selectable={false} fg={selected() && props.focused ? theme().text.feedback.info.base : theme().text.muted}>
+                  {selected() ? "▏" : active() ? "·" : " "}
                 </text>
                 <box flexGrow={1} minWidth={0} flexDirection="row" paddingLeft={indent()}>
                   <text width={2} flexShrink={0} selectable={false} fg={theme().text.muted}>
@@ -267,10 +271,10 @@ export function Explorer(props: HistoryProps & {
                   </text>
                   <text flexShrink={1} minWidth={0} wrapMode="none" selectable={false}
                     fg={row().kind === "file" ? theme().text.base : theme().text.muted}>
-                    {pathTail(name(), row().kind === "file" ? nameWidth() : width() - indent() - 5)}
+                    {pathTail(name(), labelWidth() - countsWidth())}
                   </text>
                 </box>
-                <Show when={file()}>
+                <Show when={countsWidth() > 0 && file()}>
                   {(item) => <Counts context={props.context} stats={item()} columns={columns()} />}
                 </Show>
               </box>
@@ -278,22 +282,6 @@ export function Explorer(props: HistoryProps & {
           }}
         </For>
       </scrollbox>
-      <box paddingTop={1} flexShrink={0}>
-        <Show when={model.rows().length}>
-          <KeyHints context={props.context} items={[
-            ["v", `View: ${model.mode()}`, () => changeView(model.toggleMode)],
-            ["s", `Sort: ${model.sort()}`, () => changeView(model.cycleSort)],
-          ]} />
-        </Show>
-        <KeyHints context={props.context} items={[
-          ...(model.rows().length ? [
-            ["↑↓", "Select"], ["Enter", "Open"],
-            ...(model.mode() === "Tree" ? [["←→", "Folders"]] as const : []),
-            ["PgUp/PgDn", "Scroll"],
-          ] as const : []),
-          ["Esc", "Close", props.panel.close], ...props.actions,
-        ]} />
-      </box>
     </box>
   )
 }

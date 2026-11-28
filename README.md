@@ -25,9 +25,9 @@
    OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/absolute/path/to/opencode-change-history"]}' opencode
    ```
 
-3. 打开现有会话或开始新会话。侧边栏的 **Changes** 显示累计统计、已知增删行的比例和最近修改的六个文件。点击文件可直接打开时间线；按 `Ctrl+X` 再按 `H`（跟随 OpenCode 的 Leader 键设置），也可输入 `/changes`，或在命令面板选择 **Session change history**，打开完整文件列表。
+3. 打开现有会话或开始新会话。侧边栏的 **Changes** 显示累计统计、已知增删行的比例和最近修改的六个文件。点击 **Full history** 打开居中的 **Change history** 弹窗，点击文件则直接定位到该文件的时间线。也可按 `Ctrl+X` 再按 `H`（跟随 OpenCode 的 Leader 键设置）、输入 `/changes`，或在命令面板选择 **Session change history**。
 
-完整列表默认按最近修改时间显示树形视图。`v` 切换树形／平铺，`s` 在最近修改、路径和已知增删行数之间切换排序，`←` / `→` 导航目录。`↑` / `↓` 选择文件或时间线记录，`Enter` 打开文件、展开目录或切换 Diff。`Page Up` / `Page Down` 滚动，`Esc` 返回或关闭，`f` 切换面板大小，`r` 刷新历史。窄终端由 OpenCode 自动使用全屏面板。
+宽终端左侧显示文件树，右侧显示选中文件的时间线；窄终端在列表与详情之间切换。`Tab` 切换焦点，`↑` / `↓` 选择文件或记录，`Enter` 打开文件、折叠或展开目录、切换 Diff。列表中可用 `←` / `→` 导航目录，详情中按 `←` 返回列表。`v` 切换树形／平铺，`s` 在最近修改、路径和已知增删行数之间切换排序，`Page Up` / `Page Down` 独立滚动当前栏，`r` 刷新历史，`Esc` 关闭弹窗并恢复输入焦点。打开文件时默认展开最近一次更改；同一文件刷新后保留当前展开状态。
 
 如需分发，可运行 `npm pack`。解包后将上面的配置指向解包目录即可加载。OpenCode 从包的 `./tui` 导出加载 TSX，无需单独启动服务或运行编译后的程序。
 
@@ -86,7 +86,7 @@ bun run build
 npm pack --dry-run
 ```
 
-`src/core/` 只处理会话消息和工具数据；`src/session-history.ts` 接入 SDK；`src/tui.tsx` 注册侧边栏、会话面板和命令。测试样本使用 v2.4.2 公共 SDK 的消息和事件类型；历史数据包括原生 V2 工具结果和 V1 迁移结果。
+`src/core/` 只处理会话消息和工具数据；`src/session-history.ts` 接入 SDK；`src/tui.tsx` 注册侧边栏和命令，并通过原生 Dialog API 打开历史记录。测试样本使用 v2.4.2 公共 SDK 的消息和事件类型；历史数据包括原生 V2 工具结果和 V1 迁移结果。
 
 接口依据：[TUI 插件](https://opencode.ai/docs/build/plugins/cli) · [JavaScript SDK](https://opencode.ai/docs/build/client) · [v2.4.2 消息分页](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/server/src/handlers/message.ts) · [工具实现](https://github.com/anomalyco/opencode/tree/v2.4.2/packages/core/src/tool/plugin) · [事件协议](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/session-event.ts) · [撤销投影与分支复制](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/session/projector.ts)。
 

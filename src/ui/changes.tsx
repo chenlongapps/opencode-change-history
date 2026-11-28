@@ -1,10 +1,10 @@
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
-import type { PanelInput } from "@opencode/plugin/tui/context"
-import type { History } from "../core/types"
+import { useTerminalDimensions } from "@opentui/solid"
+import { batch, createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
+import type { FileHistory, History } from "../core/types"
 import { createExplorer, Explorer, sortFiles } from "./explorer"
 import {
-  Counts, countLabels, HistoryStatus, KeyHints, leftClick, pathLabel, pathTail, Totals, useHistory,
-  type Context, type Hint, type HistoryProps,
+  Counts, countLabels, HistoryStatus, KeyHints, leftClick, pathLabel, pathTail, plural, Totals, useHistory,
+  type Context, type HistoryProps,
 } from "./presentation"
 import { FileTimeline } from "./timeline"
 
@@ -93,65 +93,118 @@ export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => 
   )
 }
 
-export function ChangesPanel(props: HistoryProps & { panel: PanelInput; request?: { path?: string }; refresh: () => void }) {
-  const ready = useHistory(() => props.state)
+const noFiles: readonly FileHistory[] = []
+
+export function ChangesDialog(props: HistoryProps & { request?: { path: string }; close: () => void; refresh: () => void }) {
+  const theme = () => props.context.theme
+  const dimensions = useTerminalDimensions()
+  const height = () => Math.max(1, Math.min(40, dimensions().height - Math.max(2, Math.floor(dimensions().height / 6))))
+  const [width, setWidth] = createSignal(0)
+  const wide = () => width() >= 74
+  const ready = useHistory(() => props.state, true)
+  const history = () => ready()?.history
+  const files = () => history()?.files ?? noFiles
   const directory = () => ready()?.directory ?? ""
-  const model = createExplorer(() => ready()?.history.files ?? [], directory)
+  const model = createExplorer(files, directory)
   const [path, setPath] = createSignal<string>()
-  const file = createMemo(() => ready()?.history.files.find((item) => item.path === path()))
-  let explorerScroll = 0
-  let revealSelection = false
+  const [pane, setPane] = createSignal<"files" | "history">("files")
+  const [reveal, setReveal] = createSignal<{ path: string }>()
+  const file = createMemo(() => files().find((item) => item.path === path()))
+  const focused = () => file() ? pane() : "files"
+  const focusFiles = () => setPane("files")
+  const focusHistory = () => setPane("history")
 
-  function open(path: string, scrollTop: number) {
-    explorerScroll = scrollTop
-    revealSelection = false
+  function open(path: string, fromKeyboard: boolean) {
     setPath(path)
+    if (!wide() || fromKeyboard) focusHistory()
   }
 
-  function back() {
-    props.panel.focus()
-    setPath(undefined)
-  }
-
-  createEffect(on(() => props.request, (request) => {
-    if (request?.path !== undefined) {
-      revealSelection = true
-      setPath(request.path)
-    } else setPath(undefined)
+  createEffect(on(files, (current) => {
+    if (current.some((file) => file.path === path())) return
+    const next = model.sorted()[0]?.path
+    batch(() => {
+      if (next && path() === undefined) model.reveal(next)
+      setPath(next)
+      focusFiles()
+    })
   }))
-  createEffect(() => {
-    if (file() && revealSelection) model.reveal(file()!.path)
-    if (ready() && !file() && path() !== undefined) setPath(undefined)
-  })
+
+  createEffect(on([() => props.request, files], ([request, current]) => {
+    if (!request || reveal() === request || !current.some((file) => file.path === request.path)) return
+    batch(() => {
+      model.reveal(request.path)
+      setReveal(request)
+      setPath(request.path)
+      focusHistory()
+    })
+  }))
+
+  function switchPane() {
+    if (focused() === "history") focusFiles()
+    else if (file()) focusHistory()
+  }
 
   props.context.keymap.layer(() => ({
-    enabled: () => props.panel.focused,
+    mode: "modal",
     priority: 10,
     commands: [
-      { bind: "f", run: () => props.panel.toggleFullscreen() },
+      { bind: "tab", run: switchPane },
+      { bind: "shift+tab", run: switchPane },
       { bind: "r", run: () => props.refresh() },
     ],
   }))
 
-  const actions = (): readonly Hint[] => [
-    ["f", "Size", () => props.panel.toggleFullscreen()],
-    ["r", props.state.status === "loading" && ready() ? "Refreshing…" : "Refresh", () => {
-      props.panel.focus()
-      props.refresh()
-    }],
-  ]
   return (
-    <box alignItems="center" width="100%" height="100%" paddingX={1} paddingTop={1}
-      onMouseDown={leftClick(props.panel.focus)}
-      backgroundColor={props.context.theme.background.base}>
-      <Show when={file()?.path} keyed fallback={
-        <Explorer context={props.context} state={props.state} history={ready()?.history} panel={props.panel}
-          model={model} scrollTop={explorerScroll} revealSelection={revealSelection} open={open} actions={actions()} />
-      }>
-        {(_path) => (
-          <FileTimeline context={props.context} state={props.state} history={ready()!.history} panel={props.panel}
-            file={file()!} directory={directory()} back={back} actions={actions()} />
-        )}
+    <box width="100%" height={height()} paddingX={3} paddingBottom={1} gap={1} overflow="hidden">
+      <box flexShrink={0}>
+        <box flexDirection="row" justifyContent="space-between">
+          <text fg={theme().text.base}><b>Change history</b></text>
+          <text fg={theme().text.muted} selectable={false} onMouseUp={leftClick(props.close)}>esc</text>
+        </box>
+        <Show when={history()}>
+          {(summary) => (
+            <box flexDirection="row" flexWrap="wrap" columnGap={2}>
+              <text fg={theme().text.muted}>{plural(summary().files.length, "file")}</text>
+              <Totals context={props.context} stats={summary()} />
+              <Ratio context={props.context} history={summary()} />
+            </box>
+          )}
+        </Show>
+        <HistoryStatus context={props.context} state={props.state} history={history()} />
+      </box>
+      <box flexGrow={1} minHeight={0} flexDirection="row" gap={2} overflow="hidden"
+        onSizeChange={function () { setWidth(this.width) }}>
+        {/* Keep both scrollboxes mounted when navigating the single-column view. */}
+        <box position={wide() ? "relative" : "absolute"} left={0} top={0}
+          width={wide() ? 27 : "100%"} height="100%" flexShrink={0} visible={wide() || focused() === "files"}>
+          <Explorer context={props.context} model={model} request={reveal()} activePath={file()?.path}
+            focused={focused() === "files"} focus={focusFiles} open={open}
+            preview={(path) => { if (wide()) setPath(path) }} />
+        </box>
+        <box position={wide() ? "relative" : "absolute"} left={0} top={0} width={wide() ? undefined : "100%"}
+          height="100%" flexGrow={1} minWidth={0} visible={wide() || focused() === "history"}>
+          <Show when={file()?.path} keyed fallback={
+            <Show when={files().length}>
+              <text fg={theme().text.muted}>Select a file to view its history.</text>
+            </Show>
+          }>
+            {(_path) => (
+              <FileTimeline context={props.context} file={file()!} directory={directory()} showBack={!wide()}
+                focused={focused() === "history"} focus={focusHistory} back={focusFiles} />
+            )}
+          </Show>
+        </box>
+      </box>
+      <Show when={height() >= 9}>
+        <KeyHints context={props.context} items={[
+          ...(files().length ? [
+            ["↑↓", "Select"],
+            ["Enter", focused() === "history" ? "Diff" : "Open"],
+            ["Tab", wide() ? "Focus" : focused() === "history" ? "Files" : "History", switchPane],
+            ["PgUp/PgDn", "Scroll"],
+          ] as const : []),
+          ["r", props.state.status === "loading" && history() ? "Refreshing…" : "Refresh", props.refresh],
+        ]} />
       </Show>
     </box>
   )

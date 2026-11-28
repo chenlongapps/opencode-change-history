@@ -1,10 +1,9 @@
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import type { ScrollBoxRenderable } from "@opentui/core"
-import type { PanelInput } from "@opencode/plugin/tui/context"
-import type { FileHistory, History, RecordedChange } from "../core/types"
+import type { FileHistory, RecordedChange } from "../core/types"
 import {
-  Counts, HistoryStatus, inline, KeyHints, leftClick, pathLabel, pathTail, Totals, visible,
-  type Context, type Hint, type HistoryProps,
+  Counts, inline, keepScrollPosition, leftClick, pathLabel, pathTail, Totals, visible,
+  type Context, type PaneProps,
 } from "./presentation"
 
 const clock = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" })
@@ -84,30 +83,29 @@ function RecordDiff(props: { context: Context; change: RecordedChange; directory
   )
 }
 
-export function FileTimeline(props: HistoryProps & {
+export function FileTimeline(props: PaneProps & {
   file: FileHistory
   directory: string
-  history: History
-  panel: PanelInput
   back: () => void
-  actions: readonly Hint[]
+  showBack: boolean
 }) {
   const theme = () => props.context.theme
-  const width = () => Math.max(1, Math.min(116, props.panel.width - 3))
+  const [width, setWidth] = createSignal(0)
   const path = () => pathLabel(props.file.path, props.directory)
-  const parent = () => path().slice(0, path().lastIndexOf("/") + 1).replace(/\/$/, "")
-  const filename = () => path().slice(path().lastIndexOf("/") + 1) || path()
   const records = createMemo(() => new Map(props.file.changes.map((change, index) =>
     [change.id, { change, number: index + 1 }] as const).reverse()))
   const ids = createMemo(() => [...records().keys()])
   const [selection, setSelection] = createSignal(ids()[0])
-  const [expanded, setExpanded] = createSignal(new Set<string>())
+  // Open a file with its most recent change expanded.
+  const latest = ids()[0]
+  const [expanded, setExpanded] = createSignal(new Set(latest ? [latest] : []))
   const selected = () => records().has(selection() ?? "") ? selection() : ids()[0]
   let scroll: ScrollBoxRenderable | undefined
+  keepScrollPosition(ids, () => scroll)
 
   function select(id: string) {
     setSelection(id)
-    scroll?.scrollChildIntoView(id)
+    scroll?.scrollChildIntoView(`header:${id}`)
   }
 
   function move(delta: number) {
@@ -128,18 +126,18 @@ export function FileTimeline(props: HistoryProps & {
     })
     if (scroll) {
       const inset = opening ? Math.max(0, Math.min(4, Math.floor((scroll.viewport.height - 3) / 2))) : 0
-      scroll.scrollChildIntoView(id, { inset })
+      scroll.scrollChildIntoView(`header:${id}`, { inset })
     }
   }
 
   props.context.keymap.layer(() => ({
-    enabled: () => props.panel.focused,
+    mode: "modal",
+    enabled: () => props.focused,
     priority: 10,
     commands: [
       { bind: "up", run: () => move(-1) },
       { bind: "down", run: () => move(1) },
       { bind: "enter", run: () => toggle() },
-      { bind: "escape", run: props.back },
       { bind: "left", run: props.back },
       { bind: "pageup", run: () => scroll?.scrollBy(-1, "viewport") },
       { bind: "pagedown", run: () => scroll?.scrollBy(1, "viewport") },
@@ -147,22 +145,24 @@ export function FileTimeline(props: HistoryProps & {
   }))
 
   return (
-    <box width="100%" maxWidth={116} minHeight={0} flexGrow={1}>
+    <box minHeight={0} flexGrow={1} onSizeChange={function () { setWidth(this.width) }}
+      onMouseDown={leftClick(props.focus)}>
       <box paddingBottom={1} flexShrink={0}>
-        <box flexDirection="row" gap={1}>
-          <text fg={theme().text.feedback.info.base} selectable={false} flexShrink={0}
-            onMouseUp={leftClick(props.back)}>‹ Changes</text>
-          <Show when={parent()}>
-            {(directory) => (
-              <text fg={theme().text.muted} minWidth={0} wrapMode="none">{`/ ${pathTail(directory(), width() - 13)}`}</text>
-            )}
+        <box flexDirection="row" justifyContent="space-between">
+          <text fg={props.focused ? theme().text.feedback.info.base : theme().text.muted}><b>History</b></text>
+          <Show when={props.showBack}>
+            <text fg={theme().text.feedback.info.base} selectable={false} onMouseUp={leftClick(props.back)}>‹ Files</text>
           </Show>
         </box>
-        <text fg={theme().text.base} wrapMode="none"><b>{pathTail(filename(), width())}</b></text>
-        <Totals context={props.context} stats={props.file} />
-        <HistoryStatus context={props.context} state={props.state} history={props.history} incomplete={props.file.incomplete} />
+        <text fg={theme().text.base} wrapMode="none"><b>{pathTail(path(), width())}</b></text>
+        <box flexDirection="row" flexWrap="wrap" columnGap={2}>
+          <Totals context={props.context} stats={props.file} />
+          <Show when={props.file.incomplete}>
+            {(count) => <text fg={theme().text.muted}>{count()} incomplete</text>}
+          </Show>
+        </box>
       </box>
-      <scrollbox flexGrow={1} minHeight={0} scrollX={false} ref={(node) => { scroll = node }}
+      <scrollbox flexGrow={1} minHeight={0} scrollX={false} focusable={false} ref={(node) => { scroll = node }}
         horizontalScrollbarOptions={{ visible: false }}
         verticalScrollbarOptions={{ trackOptions: { foregroundColor: theme().scrollbar.base } }}>
         <For each={ids()}>
@@ -180,17 +180,17 @@ export function FileTimeline(props: HistoryProps & {
               unknownDeletions: Number(change().deletions === undefined),
             }))
             return (
-              <box flexShrink={0} paddingRight={1}>
-                <box id={id}
+              <box id={id} flexShrink={0} paddingRight={1}>
+                <box id={`header:${id}`}
                   backgroundColor={isSelected() ? theme().background.raised.base : hover() ? theme().background.raised.high : undefined}
                   onMouseOver={() => setHover(true)} onMouseOut={() => setHover(false)}
                   onMouseUp={leftClick(() => {
-                    props.panel.focus()
+                    props.focus()
                     toggle(id)
                   })}>
                   <box flexDirection="row" gap={1} paddingRight={1}>
                     <text width={1} flexShrink={0} selectable={false}
-                      fg={isSelected() && props.panel.focused ? theme().text.feedback.info.base : theme().text.muted}>
+                      fg={isSelected() && props.focused ? theme().text.feedback.info.base : theme().text.muted}>
                       {isSelected() ? "●" : "○"}
                     </text>
                     <text flexGrow={1} minWidth={0} flexShrink={1} wrapMode="none" truncate selectable={false}
@@ -219,12 +219,6 @@ export function FileTimeline(props: HistoryProps & {
           }}
         </For>
       </scrollbox>
-      <box paddingTop={1} flexShrink={0}>
-        <KeyHints context={props.context} items={[
-          ["↑↓", "Select"], ["Enter", "Diff"], ["PgUp/PgDn", "Scroll"],
-          ["Esc", "Back", props.back], ...props.actions,
-        ]} />
-      </box>
     </box>
   )
 }

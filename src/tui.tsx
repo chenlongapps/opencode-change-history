@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin/tui"
-import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { openSessionHistory, type HistoryState } from "./session-history"
-import { ChangesPanel, ChangesSidebar } from "./ui/changes"
+import { ChangesDialog, ChangesSidebar } from "./ui/changes"
 
 const id = "opencode-change-history"
 const openCommand = `${id}.open`
@@ -15,16 +15,31 @@ export default Plugin.define({
       return route.type === "session" ? route.sessionID : undefined
     })
     const [state, setState] = createSignal<{ sessionID: string; value: HistoryState }>()
-    const [request, setRequest] = createSignal<{ path?: string }>()
-    let history: ReturnType<typeof openSessionHistory> | undefined
+    let history: { sessionID: string; refresh: () => void } | undefined
+    let activeDialog: { sessionID: string; select: (path: string) => void } | undefined
+    const dialog = context.ui.dialog
     const stateFor = (sessionID: string) => {
       const current = state()
       return current?.sessionID === sessionID ? current.value : loading
     }
 
     function open(path?: string) {
-      setRequest({ path })
-      context.ui.panel.open(id)
+      const sessionID = session()
+      if (!sessionID) return
+      if (activeDialog?.sessionID === sessionID) {
+        if (path !== undefined) activeDialog.select(path)
+        return
+      }
+      const [request, setRequest] = createSignal(path === undefined ? undefined : { path })
+      const opened = { sessionID, select: (path: string) => setRequest({ path }) }
+      activeDialog = opened
+      dialog.show(
+        () => <ChangesDialog context={context} state={stateFor(sessionID)} request={request()}
+          close={() => { if (activeDialog === opened) dialog.clear() }}
+          refresh={() => { if (history?.sessionID === sessionID) history.refresh() }} />,
+        () => { if (activeDialog === opened) activeDialog = undefined },
+      )
+      if (activeDialog === opened) dialog.set({ size: "xlarge", centered: true })
     }
 
     context.ui.slot({
@@ -33,14 +48,15 @@ export default Plugin.define({
         createEffect(() => {
           const sessionID = session()
           setState(undefined)
-          setRequest(undefined)
           if (!sessionID) return
-          history = openSessionHistory(sessionID, context.client, context.data.listen, (value) => {
+          const subscription = openSessionHistory(sessionID, context.client, context.data.listen, (value) => {
             setState({ sessionID, value })
           })
+          history = { sessionID, refresh: subscription.refresh }
           onCleanup(() => {
-            history?.dispose()
+            subscription.dispose()
             history = undefined
+            if (activeDialog?.sessionID === sessionID) dialog.clear()
           })
         })
         context.keymap.layer(() => ({
@@ -67,16 +83,6 @@ export default Plugin.define({
           shortcut={context.keymap.shortcuts(openCommand)[0] ?? "/changes"} />
       ),
     })
-    context.ui.slot({
-      append: "session.panel",
-      render: (panel) => (
-        <Show when={panel.name === id ? panel.sessionID : undefined} keyed>
-          {(sessionID) => (
-            <ChangesPanel context={context} panel={panel} state={stateFor(sessionID)}
-              request={request()} refresh={() => history?.refresh()} />
-          )}
-        </Show>
-      ),
-    })
+    return () => { if (activeDialog) dialog.clear() }
   },
 })

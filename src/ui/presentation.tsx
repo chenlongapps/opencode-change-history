@@ -1,12 +1,13 @@
-import { MouseButton, type MouseEvent } from "@opentui/core"
+import { MouseButton, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core"
 import type { Plugin } from "@opencode/plugin/tui"
-import { createMemo, For, Match, Show, Switch } from "solid-js"
+import { createEffect, createMemo, For, Match, on, Show, Switch } from "solid-js"
 import { relativeLabel } from "../core/paths"
 import type { History, Statistics } from "../core/types"
 import type { HistoryState } from "../session-history"
 
 export type Context = Plugin.Context
 export type HistoryProps = { context: Context; state: HistoryState }
+export type PaneProps = { context: Context; focused: boolean; focus: () => void }
 type CountsProps = Pick<Statistics, "additions" | "deletions" | "unknownAdditions" | "unknownDeletions">
 export type CountColumns = { added: number; removed: number }
 
@@ -41,12 +42,30 @@ export function pathTail(path: string, width: number): string {
 }
 
 // Keep the last successful view mounted during a reload.
-export function useHistory(state: () => HistoryState) {
+export function useHistory(state: () => HistoryState, keepOnError = false) {
   return createMemo<Extract<HistoryState, { status: "ready" }> | undefined>((previous) => {
     const current = state()
-    if (current.status === "loading") return previous
+    if (current.status === "loading" || (keepOnError && current.status === "error")) return previous
     return current.status === "ready" ? current : undefined
   })
+}
+
+// A live update can insert or move rows above the viewport. Keep the first
+// surviving visible row in place while OpenTUI lays out the updated content.
+export function keepScrollPosition(ids: () => readonly string[], getScroll: () => ScrollBoxRenderable | undefined) {
+  createEffect(on(ids, (_current, previous) => {
+    const scroll = getScroll()
+    if (!scroll?.scrollTop || !previous) return
+    const top = scroll.viewport.screenY
+    const bottom = top + scroll.viewport.height
+    const children = new Map(scroll.getChildren().map((child) => [child.id, child]))
+    for (const id of previous) {
+      const child = children.get(id)
+      if (!child || child.y >= bottom || child.y + child.height <= top) continue
+      scroll.afterLayout(scroll.anchor(child))
+      break
+    }
+  }))
 }
 
 function formatCount(sign: "+" | "-", known: number, unknown: number) {
