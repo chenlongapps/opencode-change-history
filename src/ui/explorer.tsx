@@ -1,91 +1,13 @@
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { relativeLabel } from "../core/paths"
 import type { FileHistory } from "../core/types"
+import { externalID, fileID, fileTree, sortFiles, sortModes, visibleTree, type Folder, type Row, type SortMode } from "./file-tree"
+import type { TreeMetrics } from "./layout"
 import {
-  Counts, countColumns, countLabels, countsWidth, inline, keepScrollPosition, leftClick, pathTail, type PaneProps,
+  Counts, countColumns, countsWidth, inline, keepScrollPosition, leftClick, middleEllipsis, type PaneProps,
 } from "./presentation"
 
-const sortModes = ["Recent", "Path", "Known lines"] as const
-type SortMode = (typeof sortModes)[number]
-
-export function sortFiles(files: readonly FileHistory[], mode: SortMode, directory: string) {
-  const pathOrder = (a: FileHistory, b: FileHistory) =>
-    relativeLabel(a.path, directory).localeCompare(relativeLabel(b.path, directory))
-  if (mode === "Recent") return files.toSorted((a, b) => b.lastModified - a.lastModified || pathOrder(a, b))
-  if (mode === "Known lines") {
-    // A partial count is a lower bound; files with no known counts have no comparable volume.
-    const unknown = (file: FileHistory) =>
-      Number(file.unknownAdditions === file.operations && file.unknownDeletions === file.operations)
-    return files.toSorted((a, b) => unknown(a) - unknown(b) ||
-      (b.additions + b.deletions) - (a.additions + a.deletions) || pathOrder(a, b))
-  }
-  return files.toSorted(pathOrder)
-}
-
-type Entry = {
-  id: string
-  name: string
-  depth: number
-  parent?: Folder
-}
-type Folder = Entry & { kind: "folder"; children: Map<string, Row> }
-type File = Entry & { kind: "file"; label: string; file: FileHistory; external: boolean }
-type Row = Folder | File
-
-const fileID = (path: string) => `file:${path}`
-const externalID = "external"
-
-export function fileTree(files: readonly FileHistory[], directory: string) {
-  const roots = new Map<string, Row>()
-  const leaves = new Map<string, File>()
-  const external: Folder = { id: externalID, kind: "folder", name: "External files", depth: 0, children: new Map() }
-  for (const file of files) {
-    const label = relativeLabel(file.path, directory)
-    const outside = label === file.path && /^(?:\/|[^/\\:]+:|\.\.\/)/.test(label)
-    const segments = label.split("/")
-    const name = segments.pop() || label
-    // Keep absolute and UNC roots distinct from relative paths in the same session.
-    const root = /^\/+/.exec(label)?.[0]
-    const folders = root ? [root, ...segments.filter(Boolean)] : segments
-    let parent = outside ? external : undefined
-    let children = parent?.children ?? roots
-    for (const segment of folders) {
-      const id: string = `${parent?.id ?? "dir:"}${segment.length}:${segment}`
-      const existing = children.get(id)
-      const folder: Folder = existing?.kind === "folder" ? existing : {
-        id, kind: "folder", name: segment, depth: (parent?.depth ?? -1) + 1, parent, children: new Map(),
-      }
-      children.set(id, folder)
-      children = folder.children
-      parent = folder
-    }
-    const node: File = {
-      id: fileID(file.path), kind: "file", name, label, file,
-      depth: (parent?.depth ?? -1) + 1, parent, external: outside,
-    }
-    children.set(node.id, node)
-    leaves.set(node.id, node)
-  }
-  if (external.children.size) roots.set(external.id, external)
-
-  function compact(children: Map<string, Row>, parent?: Folder) {
-    for (const row of children.values()) {
-      row.parent = parent
-      row.depth = (parent?.depth ?? -1) + 1
-      if (row.kind === "file") continue
-      while (row !== external && row.children.size === 1) {
-        const child = row.children.values().next().value
-        if (child?.kind !== "folder") break
-        row.name += (row.name.endsWith("/") ? "" : "/") + child.name
-        row.children = child.children
-      }
-      compact(row.children, row)
-    }
-  }
-  compact(roots)
-  return { roots, leaves, external }
-}
+const countFormat = { hideZero: true, showUnknown: true } as const
 
 export function createExplorer(files: () => readonly FileHistory[], directory: () => string) {
   const [mode, setMode] = createSignal<"Tree" | "List">("Tree")
@@ -94,6 +16,20 @@ export function createExplorer(files: () => readonly FileHistory[], directory: (
   const [collapsed, setCollapsed] = createSignal(new Set([externalID]))
   const sorted = createMemo(() => sortFiles(files(), sort(), directory()))
   const hierarchy = createMemo(() => fileTree(sorted(), directory()))
+  const columns = createMemo(() => countColumns(sorted(), countFormat))
+  const metrics = createMemo<TreeMetrics>(() => {
+    const names: number[] = []
+    let depth = 0
+    function visit(children: ReadonlyMap<string, Row>, level: number) {
+      for (const row of children.values()) {
+        names.push(Bun.stringWidth(row.name))
+        depth = Math.max(depth, level)
+        if (row.kind === "folder") visit(row.children, level + 1)
+      }
+    }
+    visit(hierarchy().roots, 0)
+    return { names, depth }
+  })
   const defaultPath = () => {
     const leaves = [...hierarchy().leaves.values()]
     return (leaves.find((file) => !file.external) ?? leaves[0])?.file.path
@@ -110,15 +46,7 @@ export function createExplorer(files: () => readonly FileHistory[], directory: (
       }
       return visible
     }
-    const visible: Row[] = []
-    function append(children: Map<string, Row>) {
-      for (const row of children.values()) {
-        visible.push(row)
-        if (row.kind === "folder" && !reduced.has(row.id)) append(row.children)
-      }
-    }
-    append(roots)
-    return visible
+    return visibleTree(roots, (folder) => reduced.has(folder.id))
   })
   const entries = createMemo(() => new Map(rows().map((row) => [row.id, row])))
   const selected = (): Row | undefined => entries().get(selection() ?? "") ?? rows()[0]
@@ -166,6 +94,7 @@ export function createExplorer(files: () => readonly FileHistory[], directory: (
 
   return {
     mode, sort, sorted, entries, rows, selected, select, reveal, defaultPath, collapsed, toggleFolder, toggleMode,
+    columns, metrics,
     cycleSort: () => setSort((current) => sortModes[(sortModes.indexOf(current) + 1) % sortModes.length]),
   }
 }
@@ -180,7 +109,7 @@ export function Explorer(props: PaneProps & {
   const theme = () => props.context.theme
   const [width, setWidth] = createSignal(0)
   const shortcut = (key: string) => width() >= 22 ? `${key} ` : ""
-  const columns = createMemo(() => countColumns(model.sorted()))
+  const statsWidth = createMemo(() => countsWidth(model.columns()))
   const ids = createMemo(() => [...model.entries().keys()])
   const activeID = createMemo(() => props.activePath === undefined ? undefined : fileID(props.activePath))
   let scroll: ScrollBoxRenderable | undefined
@@ -287,7 +216,8 @@ export function Explorer(props: PaneProps & {
             const indent = () => {
               const current = row()
               const depth = model.mode() === "Tree" ? current.depth : Number(current.kind === "file" && current.external)
-              return Math.min(depth * 2, Math.floor(width() / 5))
+              return Math.min(depth * 2, Math.floor(width() / 5),
+                Math.max(0, Math.floor((width() - statsWidth() - 8) / 2)))
             }
             const name = () => {
               const current = row()
@@ -297,18 +227,8 @@ export function Explorer(props: PaneProps & {
               const current = row()
               return current.kind === "file" ? current.file : undefined
             }
-            const labelWidth = () => width() - indent() - 3
-            const rowCounts = createMemo(() => {
-              const item = file()
-              if (!item) return 0
-              const natural = countsWidth(countLabels(item))
-              if (!natural) return 0
-              const filename = inline(item.path.split("/").at(-1) ?? item.path)
-              const budget = labelWidth() - Bun.stringWidth(filename) - 1
-              const fixed = countsWidth(columns())
-              if (fixed <= budget) return fixed
-              return natural <= budget ? natural : 0
-            })
+            const labelWidth = () => Math.max(0, width() - indent() - 2 - 1 -
+              (file() && statsWidth() ? statsWidth() + 1 : 0))
             return (
               <box id={id} height={1} flexShrink={0} flexDirection="row" gap={1} paddingRight={1} overflow="hidden"
                 onMouseOver={() => setHover(true)} onMouseOut={() => setHover(false)}
@@ -325,12 +245,11 @@ export function Explorer(props: PaneProps & {
                   </text>
                   <text flexShrink={1} minWidth={0} wrapMode="none" selectable={false}
                     fg={row().kind === "file" ? theme().text.base : theme().text.muted}>
-                    {pathTail(name(), labelWidth() - rowCounts() - Number(rowCounts() > 0))}
+                    {middleEllipsis(name(), labelWidth())}
                   </text>
                 </box>
-                <Show when={rowCounts() > 0 ? file() : undefined}>
-                  {(item) => <Counts context={props.context} stats={item()}
-                    columns={rowCounts() === countsWidth(columns()) ? columns() : undefined} />}
+                <Show when={statsWidth() ? file() : undefined}>
+                  {(item) => <Counts context={props.context} stats={item()} columns={model.columns()} format={countFormat} />}
                 </Show>
               </box>
             )

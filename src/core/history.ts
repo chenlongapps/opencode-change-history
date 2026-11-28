@@ -6,6 +6,19 @@ function emptyStatistics(): Statistics {
   return { operations: 0, additions: 0, deletions: 0, unknownAdditions: 0, unknownDeletions: 0, incomplete: 0 }
 }
 
+export function sumStatistics(entries: Iterable<Statistics>): Statistics {
+  const total = emptyStatistics()
+  for (const entry of entries) {
+    total.operations += entry.operations
+    total.additions += entry.additions
+    total.deletions += entry.deletions
+    total.unknownAdditions += entry.unknownAdditions
+    total.unknownDeletions += entry.unknownDeletions
+    total.incomplete += entry.incomplete
+  }
+  return total
+}
+
 function count(stats: Statistics, change: RecordedChange) {
   stats.operations++
   if (change.additions === undefined) stats.unknownAdditions++

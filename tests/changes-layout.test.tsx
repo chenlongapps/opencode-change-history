@@ -1,0 +1,140 @@
+import { expect, test } from "bun:test"
+import { RGBA } from "@opentui/core"
+import { testRender } from "@opentui/solid"
+import { createSignal, Show } from "solid-js"
+import { sumStatistics } from "../src/core/history"
+import type { FileHistory } from "../src/core/types"
+import type { HistoryState } from "../src/session-history"
+import { ChangesDialog } from "../src/ui/changes"
+import { createExplorer, Explorer } from "../src/ui/explorer"
+import type { Context } from "../src/ui/presentation"
+
+const base = RGBA.fromHex("#eeeeee")
+const muted = RGBA.fromHex("#aaaaaa")
+const border = RGBA.fromHex("#555555")
+const black = RGBA.fromHex("#000000")
+const added = RGBA.fromHex("#a0d070")
+const removed = RGBA.fromHex("#f07090")
+const theme = {
+  text: { base, muted, faint: border, feedback: { info: { base }, warning: { base }, error: { base }, success: { base } } },
+  border: { base: border },
+  background: { base: black, raised: { base: border, high: border } },
+  diff: { highlight: { added, removed } },
+  scrollbar: { base: border },
+  surface: () => theme,
+}
+
+function file(path: string, counts: Partial<FileHistory> = {}): FileHistory {
+  return {
+    path, changes: [], lastModified: 0, operations: 1, additions: 0, deletions: 0,
+    unknownAdditions: 0, unknownDeletions: 0, incomplete: 0, ...counts,
+  }
+}
+
+function ready(files: FileHistory[]): HistoryState {
+  return { status: "ready", directory: "/work", history: { files, staged: false, ...sumStatistics(files) } }
+}
+
+const files = [
+  file("/work/tests/history-nav.test.tsx", { additions: 160, deletions: 7 }),
+  file("/work/tests/changes-sidebar.test.tsx", { additions: 2, deletions: 1 }),
+  file("/work/src/ui/presentation.tsx", { additions: 51, deletions: 13 }),
+  file("/work/src/ui/changes.tsx", { additions: 87, deletions: 43 }),
+  file("/work/src/ui/history-nav.tsx", { additions: 244, deletions: 198 }),
+  file("/work/src/ui/timeline.tsx", { deletions: 224 }),
+  file("/work/unknown.ts", { unknownAdditions: 1, unknownDeletions: 1 }),
+]
+
+test("file rows reserve both count columns, hide known zeroes and ellipsize the name", async () => {
+  const context = { theme, keymap: { layer: () => {} } } as unknown as Context
+  const model = createExplorer(() => files, () => "/work")
+  await using ui = await testRender(() => (
+    <box width={30} height={20}>
+      <Explorer context={context} model={model} focused={false} focus={() => {}} preview={() => {}} open={() => {}} />
+    </box>
+  ), { width: 30, height: 20 })
+  await ui.flush()
+
+  const rows = ui.captureCharFrame().split("\n").map((line) => line.trimEnd())
+  const line = (label: string) => rows.find((row) => row.includes(label)) ?? ""
+  expect(line("changes-")).toContain("…")
+  expect(line("changes-")).toMatch(/\+2\s+-1$/)
+  const testNav = rows.find((row) => row.includes("+160")) ?? ""
+  expect(testNav).toMatch(/\+160\s+-7$/)
+  expect(line("timeline.tsx")).toMatch(/\s-224$/)
+  expect(line("timeline.tsx")).not.toContain("+0")
+  expect(line("unknown.ts")).toMatch(/\?\s+\?$/)
+  expect(line("unknown.ts")).not.toContain("+0")
+
+  const counted = [line("changes-"), testNav, line("timeline.tsx"), line("unknown.ts")]
+  expect(new Set(counted.map((row) => Bun.stringWidth(row))).size).toBe(1)
+  expect(line("timeline.tsx").indexOf("-224")).toBe(line("timeline.tsx").lastIndexOf("-224"))
+  expect(line("timeline.tsx").endsWith("-224")).toBe(true)
+})
+
+test("deep paths, wide characters and large counts survive a terminal resize", async () => {
+  const context = { theme, keymap: { layer: () => {} } } as unknown as Context
+  const deep = [
+    file("/work/a/b/c/d/e/very/deep/MainActivityViewModel.kt", { additions: 123_456, deletions: 987_654 }),
+    file("/work/src/项目/中文文件名测试.tsx", { additions: 12, deletions: 3 }),
+  ]
+  const model = createExplorer(() => deep, () => "/work")
+  const [width, setWidth] = createSignal(28)
+  await using ui = await testRender(() => (
+    <box width={width()} height={16}>
+      <Explorer context={context} model={model} focused={false} focus={() => {}} preview={() => {}} open={() => {}} />
+    </box>
+  ), { width: 28, height: 16 })
+  await ui.flush()
+  expect(ui.captureCharFrame()).toContain("+123456")
+  expect(ui.captureCharFrame()).toContain("-987654")
+
+  setWidth(60)
+  ui.resize(60, 16)
+  await ui.flush()
+  const frame = ui.captureCharFrame()
+  expect(frame).toContain("+123456")
+  expect(frame).toContain("-987654")
+  expect(frame.split("\n").every((line) => Bun.stringWidth(line) <= 60)).toBe(true)
+})
+
+test("the divider drags in both directions, keeps counts visible and restores the width", async () => {
+  const context = { theme, keymap: { layer: () => {} } } as unknown as Context
+  const [open, setOpen] = createSignal(true)
+  await using ui = await testRender(() => (
+    <Show when={open()}>
+      <ChangesDialog context={context} state={ready(files)} close={() => setOpen(false)} refresh={() => {}} />
+    </Show>
+  ), { width: 100, height: 30 })
+  await ui.flush()
+
+  const divider = (frame: string) => frame.split("\n")[4].indexOf("│")
+  const initial = divider(ui.captureCharFrame())
+  expect(initial).toBeGreaterThan(0)
+
+  await ui.mockMouse.drag(initial, 4, initial + 10, 4)
+  await ui.flush()
+  const widened = divider(ui.captureCharFrame())
+  expect(widened).toBeGreaterThan(initial)
+  expect(ui.captureCharFrame()).toContain("+2")
+  expect(ui.captureCharFrame()).toContain("-1")
+
+  await ui.mockMouse.drag(widened, 4, 0, 4)
+  await ui.flush()
+  const narrow = divider(ui.captureCharFrame())
+  expect(narrow).toBeLessThan(widened)
+  expect(ui.captureCharFrame()).toContain("+160")
+  expect(ui.captureCharFrame()).toContain("-224")
+
+  setOpen(false)
+  await ui.flush()
+  setOpen(true)
+  await ui.flush()
+  expect(divider(ui.captureCharFrame())).toBe(narrow)
+
+  ui.resize(74, 30)
+  await ui.flush()
+  const resized = ui.captureCharFrame()
+  expect(divider(resized)).toBeLessThanOrEqual(74 - 28)
+  expect(resized.split("\n").every((line) => Bun.stringWidth(line) <= 74)).toBe(true)
+})

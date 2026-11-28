@@ -1,5 +1,7 @@
 import { posix, win32 } from "node:path"
 
+const windowsRoot = /^(?:[A-Za-z]:\/|\/\/[^/]+\/[^/]+)/
+
 function resource(path: string) {
   const prefix = /^([^/\\:]+):(?=\/(?!\/)|~|[A-Za-z]:[\\/])/.exec(path)?.[0] ?? ""
   if (prefix.length > 2) return { prefix, path: path.slice(prefix.length) }
@@ -11,7 +13,6 @@ export function filePath(value: string, directory?: string): string {
   const base = resource(directory ?? "")
   const path = target.path.replaceAll("\\", "/")
   const root = base.path.replaceAll("\\", "/")
-  const windowsRoot = /^(?:[A-Za-z]:\/|\/\/[^/]+\/[^/]+)/
   const windows = windowsRoot.test(path) || /^[A-Za-z]:/.test(path) || (!target.prefix && windowsRoot.test(root))
 
   if (windows) {
@@ -35,6 +36,12 @@ export function filePath(value: string, directory?: string): string {
 }
 
 export function relativeLabel(path: string, directory: string): string {
-  const root = filePath(directory).replace(/\/$/, "")
-  return path.startsWith(root + "/") ? path.slice(root.length + 1) : path
+  const base = resource(filePath(directory))
+  const target = resource(path)
+  const windows = windowsRoot.test(base.path)
+  if (target.prefix !== base.prefix || windowsRoot.test(target.path) !== windows) return path
+  const root = base.path.endsWith("/") ? base.path : `${base.path}/`
+  const prefix = target.path.slice(0, root.length)
+  const inside = windows ? prefix.toLowerCase() === root.toLowerCase() : prefix === root
+  return inside ? target.path.slice(root.length) : path
 }

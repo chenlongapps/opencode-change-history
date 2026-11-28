@@ -1,106 +1,100 @@
 import { useTerminalDimensions } from "@opentui/solid"
-import type { ScrollBoxRenderable } from "@opentui/core"
-import { batch, createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
-import type { FileHistory, History } from "../core/types"
-import { createExplorer, Explorer, sortFiles } from "./explorer"
+import { MouseButton, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core"
+import { batch, createEffect, createMemo, createSignal, on, Show } from "solid-js"
+import type { FileHistory } from "../core/types"
+import { createExplorer, Explorer } from "./explorer"
 import { DiffView } from "./diff-view"
 import { HistoryNav } from "./history-nav"
+import { clampTreeWidth, splitLayout } from "./layout"
 import {
-  Counts, countLabels, countsWidth, HistoryStatus, KeyHints, leftClick, pathLabel, pathTail, Summary, Totals, useHistory,
-  type Context, type Hint, type HistoryProps,
+  Counts, countLabels, countsWidth, HistoryStatus, KeyHints, leftClick, middleEllipsis, pathLabel, plural, Summary,
+  tint, useHistory, type Context, type Hint, type HistoryProps,
 } from "./presentation"
-
-function Ratio(props: { context: Context; history: History }) {
-  const theme = () => props.context.theme
-  const size = 12
-  const known = () => props.history.additions + props.history.deletions
-  const unknown = () => props.history.unknownAdditions || props.history.unknownDeletions
-  const addedCells = () => {
-    if (!props.history.additions) return 0
-    if (!props.history.deletions) return size
-    return Math.max(1, Math.min(size - 1, Math.round(size * props.history.additions / known())))
-  }
-  return (
-    <box flexDirection="row" gap={1}>
-      <Show when={known()} fallback={<text fg={theme().border.base}>{"─".repeat(size)}</text>}>
-        <text wrapMode="none" selectable={false}>
-          <span style={{ fg: theme().diff.highlight.added }}>{"━".repeat(addedCells())}</span>
-          <span style={{ fg: theme().diff.highlight.removed }}>{"━".repeat(size - addedCells())}</span>
-        </text>
-      </Show>
-      <Show when={unknown() && known()}>
-        <text fg={theme().text.muted}>Known lines</text>
-      </Show>
-    </box>
-  )
-}
-
-export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => void; shortcut: string }) {
-  const theme = () => props.context.theme
-  const ready = useHistory(() => props.state)
-  const history = () => ready()?.history
-  const recent = createMemo(() => {
-    const value = ready()
-    return value ? sortFiles(value.history.files, "Recent", value.directory).slice(0, 6) : []
-  })
-  const [width, setWidth] = createSignal(30)
-  return (
-    <box gap={1} onSizeChange={function () { setWidth(this.width) }}>
-      <box>
-        <box flexDirection="row" justifyContent="space-between" onMouseUp={leftClick(() => props.open())}>
-          <text fg={theme().text.base} selectable={false}><b>Changes</b></text>
-          <Show when={ready()}>
-            {(value) => <text fg={theme().text.muted}>{value().history.files.length}</text>}
-          </Show>
-        </box>
-        <Show when={history()?.files.length ? history() : undefined}>
-          {(history) => (
-            <>
-              <Totals context={props.context} stats={history()} />
-              <Ratio context={props.context} history={history()} />
-            </>
-          )}
-        </Show>
-        <HistoryStatus context={props.context} state={props.state} history={history()} />
-      </box>
-      <Show when={recent().length}>
-        <box>
-          <For each={recent()}>
-            {(file) => {
-              const [hover, setHover] = createSignal(false)
-              const counts = countLabels(file)
-              const name = createMemo(() => {
-                 const cells = countsWidth(counts)
-                 const budget = width() - cells - Number(cells > 0)
-                return pathTail(pathLabel(file.path, ready()?.directory ?? ""), budget)
-              })
-              const split = () => name().lastIndexOf("/") + 1
-              return (
-                <box flexDirection="row" justifyContent="space-between" gap={1} height={1}
-                  backgroundColor={hover() ? theme().background.raised.high : undefined}
-                  onMouseOver={() => setHover(true)} onMouseOut={() => setHover(false)}
-                  onMouseUp={leftClick(() => props.open(file.path))}>
-                  <text flexShrink={1} minWidth={0} wrapMode="none" selectable={false} fg={theme().text.base}>
-                    <span style={{ fg: theme().text.muted }}>{name().slice(0, split())}</span>{name().slice(split())}
-                  </text>
-                   <Show when={countsWidth(counts)}><Counts context={props.context} stats={file} /></Show>
-                </box>
-              )
-            }}
-          </For>
-        </box>
-      </Show>
-      <KeyHints context={props.context} items={[[props.shortcut, "Full history ›", () => props.open()]]} />
-    </box>
-  )
-}
 
 const noFiles: readonly FileHistory[] = []
 const panes = ["files", "history", "diff"] as const
 type Pane = (typeof panes)[number]
 
+const splitMemory = new WeakMap<object, number>()
+
+function splitPreference(context: Context) {
+  const memory = {
+    get: () => splitMemory.get(context),
+    set: (width: number) => { splitMemory.set(context, width) },
+  }
+  if (typeof context.storage?.store !== "function") return memory
+  try {
+    const [state, update] = context.storage.store<{ width: number }>("change-history.split", {
+      initial: { width: 0 },
+    })
+    return {
+      get: () => typeof state.width === "number" && state.width > 0 ? state.width : splitMemory.get(context),
+      set: (width: number) => {
+        splitMemory.set(context, width)
+        void update((draft) => { draft.width = width }).catch(() => {})
+      },
+    }
+  } catch {
+    return memory
+  }
+}
+
+function FileHeader(props: {
+  context: Context; file: FileHistory; path: string; width: number; spaced: boolean; back?: () => void
+}) {
+  const theme = () => props.context.theme
+  const countsFormat = { hideZero: true, showUnknown: true } as const
+  const layout = createMemo(() => {
+    const { file, width } = props
+    const label = plural(file.operations, "edit")
+    const short = `${file.operations}e`
+    const counts = countsWidth(countLabels(file, countsFormat))
+    const partial = file.incomplete ? "Partial" : ""
+    const status = partial && width < short.length + partial.length + 7 ? "!" : partial
+    const reserved = 1 + (status ? status.length + 1 : 0)
+    const statsWidth = label.length + counts + reserved
+    const back = props.back ? (width >= 14 ? "‹ Files" : "‹") : ""
+    const backWidth = back ? back.length + 1 : 0
+    const inline = Bun.stringWidth(props.path) + backWidth + statsWidth + 2 <= width
+    const caption = inline || statsWidth <= width ? label : short
+    return {
+      inline, caption, status, back,
+      pathWidth: width - backWidth - (inline ? statsWidth + 2 : 0),
+      countWidth: Math.max(0, width - caption.length - reserved),
+    }
+  })
+
+  return (
+    <box flexShrink={0} flexDirection={layout().inline ? "row" : "column"} justifyContent="space-between"
+      gap={layout().inline ? 2 : 0} marginBottom={props.spaced ? 1 : 0} overflow="hidden">
+      <box flexDirection="row" justifyContent="space-between" height={1} minWidth={0} gap={1}>
+        <text flexGrow={1} minWidth={0} wrapMode="none" fg={theme().text.base}>
+          <b>{middleEllipsis(props.path, layout().pathWidth)}</b>
+        </text>
+        <Show when={props.back}>
+          {(back) => <text flexShrink={0} wrapMode="none" selectable={false} fg={theme().text.feedback.info.base}
+            onMouseUp={leftClick(back())}>{layout().back}</text>}
+        </Show>
+      </box>
+      <box flexDirection="row" height={1} gap={1} flexShrink={0} overflow="hidden">
+        <text minWidth={0} wrapMode="none" truncate fg={theme().text.muted}>{layout().caption}</text>
+        <Show when={layout().countWidth > 0}>
+          <Counts context={props.context} stats={props.file} format={{ ...countsFormat, width: layout().countWidth }} />
+        </Show>
+        <Show when={layout().status}>
+          <text flexShrink={0} wrapMode="none" fg={theme().text.feedback.warning.base}>{layout().status}</text>
+        </Show>
+      </box>
+    </box>
+  )
+}
+
 export function ChangesDialog(props: HistoryProps & { request?: { path: string }; close: () => void; refresh: () => void }) {
   const theme = () => props.context.theme
+  const divider = createMemo(() => {
+    const { background, text } = theme().surface("dialog")
+    return tint(background.base, text.base, 0.16)
+  })
   const dimensions = useTerminalDimensions()
   const height = () => Math.max(1, dimensions().height - Math.max(2, Math.floor(dimensions().height / 6)))
   const [width, setWidth] = createSignal(0)
@@ -111,6 +105,18 @@ export function ChangesDialog(props: HistoryProps & { request?: { path: string }
   const files = () => history()?.files ?? noFiles
   const directory = () => ready()?.directory ?? ""
   const model = createExplorer(files, directory)
+  const preference = splitPreference(props.context)
+  const [manualWidth, setManualWidth] = createSignal<number>()
+  const [draggingSplit, setDraggingSplit] = createSignal(false)
+  const [hoveringSplit, setHoveringSplit] = createSignal(false)
+  const split = createMemo(() => splitLayout({
+    width: width(),
+    columns: model.columns(),
+    metrics: model.metrics(),
+    preferred: manualWidth() ?? preference.get(),
+  }))
+  const splitColor = () => draggingSplit() || hoveringSplit() ? theme().text.feedback.info.base : divider()
+  let splitDrag: { x: number; width: number } | undefined
   const [path, setPath] = createSignal<string>()
   const [pane, setPane] = createSignal<Pane>()
   const [reveal, setReveal] = createSignal<{ path: string }>()
@@ -129,6 +135,29 @@ export function ChangesDialog(props: HistoryProps & { request?: { path: string }
   const focusHistory = () => setPane("history")
   const focusDiff = () => setPane("diff")
   let diffScroll: ScrollBoxRenderable | undefined
+
+  function startSplit(event: MouseEvent) {
+    if (event.button !== MouseButton.LEFT) return
+    event.preventDefault()
+    event.stopPropagation()
+    splitDrag = { x: event.x, width: split().tree }
+    setDraggingSplit(true)
+  }
+
+  function moveSplit(event: MouseEvent) {
+    if (!splitDrag) return
+    event.preventDefault()
+    event.stopPropagation()
+    setManualWidth(clampTreeWidth(splitDrag.width + event.x - splitDrag.x, width(), model.columns()))
+  }
+
+  function endSplit() {
+    if (!splitDrag) return
+    splitDrag = undefined
+    setDraggingSplit(false)
+    const current = manualWidth()
+    if (current !== undefined) preference.set(clampTreeWidth(current, width(), model.columns()))
+  }
 
   function preview(next: string | undefined) {
     if (next === path()) return
@@ -218,38 +247,33 @@ export function ChangesDialog(props: HistoryProps & { request?: { path: string }
         </Show>
         <HistoryStatus context={props.context} state={props.state} history={history()} compact />
       </box>
-      <box flexGrow={1} minHeight={0} flexDirection="row" gap={2} overflow="hidden"
+      <box flexGrow={1} minHeight={0} flexDirection="row" overflow="hidden"
         onSizeChange={function () { setWidth(this.width) }}>
         {/* Keep both scrollboxes mounted when navigating the single-column view. */}
         <box position={wide() ? "relative" : "absolute"} left={0} top={0} overflow="hidden"
-          width={wide() ? Math.floor(width() / 3) : "100%"} height="100%" flexShrink={0}
+          width={wide() ? split().tree : "100%"} height="100%" flexShrink={0}
           visible={wide() || focused() === "files"}>
           <Explorer context={props.context} model={model} activePath={file()?.path}
             focused={focused() === "files"} focus={focusFiles} open={open} preview={preview} />
         </box>
+        <Show when={wide()}>
+          <box width={split().splitter} height="100%" flexShrink={0}
+            border={["left"]} borderColor={splitColor()}
+            onMouseOver={() => setHoveringSplit(true)} onMouseOut={() => setHoveringSplit(false)}
+            onMouseDown={startSplit} onMouseDrag={moveSplit}
+            onMouseUp={endSplit} onMouseDragEnd={endSplit} />
+        </Show>
         <box position={wide() ? "relative" : "absolute"} left={0} top={0} width={wide() ? undefined : "100%"}
           height="100%" flexGrow={1} minWidth={0} overflow="hidden" visible={wide() || focused() !== "files"}
           onSizeChange={function () { setDetailWidth(this.width) }}>
           <Show when={file()}>
-            {(current) => (
-              <box flexShrink={0} overflow="hidden">
-                <box flexDirection="row" justifyContent="space-between" height={1} gap={1}>
-                  <text flexGrow={1} minWidth={0} wrapMode="none" fg={theme().text.base}>
-                    <b>{pathTail(pathLabel(current().path, directory()), detailWidth() - (wide() ? 0 : 8))}</b>
-                  </text>
-                  <Show when={!wide()}>
-                    <text flexShrink={0} wrapMode="none" selectable={false} fg={theme().text.feedback.info.base}
-                      onMouseUp={leftClick(focusFiles)}>‹ Files</text>
-                  </Show>
-                </box>
-                <Summary context={props.context} stats={current()} width={detailWidth()} />
-              </box>
-            )}
+            {(current) => <FileHeader context={props.context} file={current()} path={pathLabel(current().path, directory())}
+              width={detailWidth()} spaced={height() >= 16} back={wide() ? undefined : focusFiles} />}
           </Show>
           <Show when={change()}>
             {(record) => (
               <>
-                <HistoryNav context={props.context} change={record()} selected={selected()} count={file()!.changes.length}
+                <HistoryNav context={props.context} changes={file()!.changes} selected={selected()} width={detailWidth()}
                   select={selectEdit} page={(delta) => diffScroll?.scrollBy(delta, "viewport")}
                   focused={focused() === "history"} focus={focusHistory} />
                 <box flexGrow={1} minHeight={0} overflow="hidden" border={["top"]}

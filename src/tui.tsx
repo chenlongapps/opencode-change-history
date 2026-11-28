@@ -1,7 +1,8 @@
 import { Plugin } from "@opencode/plugin/tui"
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { openSessionHistory, type HistoryState } from "./session-history"
-import { ChangesDialog, ChangesSidebar } from "./ui/changes"
+import { ChangesDialog } from "./ui/changes"
+import { ChangesSidebar } from "./ui/changes-sidebar"
 
 const id = "opencode-change-history"
 const openCommand = `${id}.open`
@@ -79,8 +80,9 @@ export default Plugin.define({
     context.ui.slot({
       append: "sidebar.content",
       render: (input) => (
-        <ChangesSidebar context={context} state={stateFor(input.sessionID)} open={open}
-          shortcut={context.keymap.shortcuts(openCommand)[0] ?? "/changes"} />
+        <Show when={input.sessionID} keyed>
+          {(sessionID) => <ChangesSidebar context={context} state={stateFor(sessionID)} open={open} />}
+        </Show>
       ),
     })
     return () => { if (activeDialog) dialog.clear() }

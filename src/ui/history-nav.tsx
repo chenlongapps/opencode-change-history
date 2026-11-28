@@ -1,88 +1,88 @@
 import { createMemo, createSignal, For, Show } from "solid-js"
 import type { RecordedChange } from "../core/types"
-import { Counts, countLabels, countsWidth, hasHunks, leftClick, type PaneProps } from "./presentation"
+import { Counts, hasHunks, leftClick, tint, type PaneProps } from "./presentation"
 
-const gap = "…" as const
-type HistoryItem = number | typeof gap
+const minTabWidth = 12
+const maxTabWidth = 20
+const tabGap = 1
+const arrowWidth = 2
+const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
+const shortClock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+const kinds: Partial<Record<RecordedChange["kind"], string>> = { added: "Created", deleted: "Deleted", moved: "Moved" }
 
-/** The width includes the arrows, spaces and the brackets around the selected edit. */
-export function historyWindow(count: number, selected: number, width: number): HistoryItem[] {
-  if (count < 1) return []
-
-  const itemsFor = (first: number, last: number) => {
-    const items: HistoryItem[] = []
-    if (first > 1) items.push(1)
-    if (first > 2) items.push(gap)
-    for (let item = first; item <= last; item++) items.push(item)
-    if (last < count - 1) items.push(gap)
-    if (last < count) items.push(count)
-    return items
+function recordMetadata(change: RecordedChange) {
+  const time = clock.format(change.time)
+  const minutes = `${change.timeSource === "start" ? "~" : ""}${shortClock.format(change.time)}`
+  const turn = `T${change.turn ?? "?"}`
+  const started = change.timeSource === "start"
+  const kind = kinds[change.kind]
+  const unknown = Number(change.additions === undefined) + Number(change.deletions === undefined)
+  let diff = ""
+  if (change.diffQuality === "partial") diff = "Partial preview"
+  else if (change.diffQuality === "missing") diff = change.diff ? "Incomplete Diff" : "No Diff"
+  else if (!hasHunks(change)) diff = "No textual Diff"
+  else if (change.incomplete) diff = "Partial"
+  return {
+    stamps: [
+      `${started ? "Started " : ""}${time} · Turn ${change.turn ?? "?"}`,
+      `${started ? "~" : ""}${time} ${turn}`, `${minutes} ${turn}`, minutes, turn,
+    ],
+    status: [kind, diff, unknown === 2 ? "Counts unknown" : unknown ? "Some counts unknown" : ""].filter(Boolean).join(" · "),
+    shortStatus: [change.incomplete ? "Partial" : kind || (diff === "No textual Diff" ? "No hunks" : diff),
+      unknown ? "Unknown" : ""].filter(Boolean).join(" · "),
   }
-  const fits = (items: HistoryItem[]) =>
-    items.reduce<number>((cells, item) => cells + String(item).length + 1, 5) <= width
-
-  let first = selected
-  let last = selected
-  let items = itemsFor(first, last)
-  if (!fits(items)) return []
-  while (first > 1 || last < count) {
-    const preferLeft = selected - first <= last - selected
-    const left = first > 1 && (preferLeft || last === count) ? itemsFor(first - 1, last) : undefined
-    const right = last < count ? itemsFor(first, last + 1) : undefined
-    if (left && fits(left)) {
-      first--
-      items = left
-    } else if (right && fits(right)) {
-      last++
-      items = right
-    } else if (!left && first > 1) {
-      const remaining = itemsFor(first - 1, last)
-      if (!fits(remaining)) break
-      first--
-      items = remaining
-    } else {
-      break
-    }
-  }
-  return last - first < 2 && items.includes(gap) ? [] : items
 }
 
-const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
-
-function recordStatus(change: RecordedChange) {
-  const status: string[] = []
-  if (change.kind === "added") status.push("Created")
-  if (change.kind === "deleted") status.push("Deleted")
-  if (change.kind === "moved") status.push("Moved")
-  if (change.diffQuality === "partial") status.push("Partial preview")
-  else if (change.diffQuality === "missing") status.push(change.diff ? "Incomplete Diff" : "No Diff")
-  else if (!hasHunks(change)) status.push("No textual Diff")
-  if (change.additions === undefined || change.deletions === undefined) {
-    status.push(change.additions === undefined && change.deletions === undefined ? "Counts unknown" : "Known lines")
+function editStats(change: RecordedChange) {
+  return {
+    operations: 1,
+    additions: change.additions ?? 0,
+    deletions: change.deletions ?? 0,
+    unknownAdditions: Number(change.additions === undefined),
+    unknownDeletions: Number(change.deletions === undefined),
   }
-  return status.join(" · ")
 }
 
 export function HistoryNav(props: PaneProps & {
-  change: RecordedChange
+  changes: readonly RecordedChange[]
   selected: number
-  count: number
+  width: number
   select: (index: number) => void
   page: (delta: number) => void
 }) {
-  const theme = () => props.context.theme
-  const [width, setWidth] = createSignal(0)
-  const items = createMemo(() => historyWindow(props.count, props.selected + 1, width()))
-  const stats = () => ({
-    operations: 1,
-    additions: props.change.additions ?? 0,
-    deletions: props.change.deletions ?? 0,
-    unknownAdditions: Number(props.change.additions === undefined),
-    unknownDeletions: Number(props.change.deletions === undefined),
+  const theme = () => props.context.theme.surface("dialog")
+  const count = () => props.changes.length
+  const arrowCells = () => props.width >= 6 ? arrowWidth : 1
+  const available = () => props.width - 2 * arrowCells()
+  const slots = () => Math.max(0, Math.min(count(), Math.floor((available() + tabGap) / (minTabWidth + tabGap))))
+  const tabWidth = () => slots() ? Math.min(maxTabWidth, Math.floor((available() + tabGap) / slots()) - tabGap) : 0
+  const first = createMemo<{ path: string; index: number }>((previous) => {
+    const path = props.changes[0].path
+    const size = slots()
+    const selected = props.selected
+    if (!size) return { path, index: selected }
+    // Keep the window still until selection crosses an edge; clamp again when it resizes.
+    const start = previous?.path === path ? previous.index : selected - Math.floor(size / 2)
+    const index = Math.max(0, selected - size + 1, Math.min(start, selected, count() - size))
+    return { path, index }
+  })
+  const indices = createMemo(() => Array.from({ length: slots() }, (_, offset) => first().index + offset))
+  const colors = createMemo(() => {
+    const { background, text } = theme()
+    const accent = text.feedback.info.base
+    const normal = tint(background.base, text.base, 0.055)
+    return {
+      normal,
+      hover: tint(background.base, text.base, 0.105),
+      selected: tint(background.base, accent, 0.22),
+      selectedHover: tint(background.base, accent, 0.30),
+      line: tint(normal, text.base, 0.13),
+      accent,
+    }
   })
 
   function select(index: number) {
-    props.select(Math.max(0, Math.min(props.count - 1, index)))
+    if (index >= 0 && index < count()) props.select(index)
   }
 
   props.context.keymap.layer(() => ({
@@ -93,70 +93,116 @@ export function HistoryNav(props: PaneProps & {
       { bind: "left", run: () => select(props.selected - 1) },
       { bind: "right", run: () => select(props.selected + 1) },
       { bind: "home", run: () => select(0) },
-      { bind: "end", run: () => select(props.count - 1) },
+      { bind: "end", run: () => select(count() - 1) },
       { bind: "pageup", run: () => props.page(-1) },
       { bind: "pagedown", run: () => props.page(1) },
     ],
   }))
 
-  const arrow = (symbol: string, delta: number) => (
-    <text flexShrink={0} wrapMode="none" selectable={false}
-      fg={props.selected + delta < 0 || props.selected + delta >= props.count
-        ? theme().text.muted : props.focused ? theme().text.feedback.info.base : theme().text.base}
-      onMouseUp={leftClick(() => select(props.selected + delta))}>{symbol}</text>
-  )
-  const fraction = () => `${props.selected + 1} / ${props.count}`
-  const compact = () => width() >= fraction().length + 9 ? `Edit ${fraction()}` : fraction()
-  const metadata = createMemo(() => {
-    const time = clock.format(props.change.time)
-    const turn = props.change.turn ?? "?"
-    const started = props.change.timeSource === "start" ? "Started " : ""
-    const status = recordStatus(props.change)
-    const counts = countsWidth(countLabels(stats()))
-    const full = `${started}${time} · Turn ${turn}`
-    const compact = `${started ? "~" : ""}${time} T${turn}`
-    const reserved = (counts ? counts + 1 : 0) + (status ? status.length + 1 : 0)
-    const stamp = full.length + reserved <= width() ? full : compact
-    return { stamp, status, counts: stamp.length + 1 + counts <= width() ? counts : 0 }
+  const arrow = (symbol: string, delta: number) => {
+    const enabled = () => props.selected + delta >= 0 && props.selected + delta < count()
+    return (
+      <box width={arrowCells()} height="100%" flexShrink={0} justifyContent="center"
+        alignItems={delta < 0 ? "flex-start" : "flex-end"}
+        onMouseUp={leftClick(() => {
+          if (!enabled()) return
+          props.focus()
+          select(props.selected + delta)
+        })}>
+        <text wrapMode="none" selectable={false}
+          fg={!enabled() ? theme().text.faint : props.focused ? colors().accent : theme().text.base}>{symbol}</text>
+      </box>
+    )
+  }
+  const metadata = createMemo(() => props.changes.map(recordMetadata))
+  const record = () => metadata()[props.selected]
+  const warning = () => props.changes[props.selected].incomplete ? theme().text.feedback.warning.base : theme().text.muted
+  const statusRow = createMemo(() => {
+    const fractionWidth = String(count()).length * 2 + 3
+    return metadata().some(({ stamps, status }) =>
+      status && Bun.stringWidth(stamps[0]) + status.length + fractionWidth + 2 > props.width)
   })
+  const metadataLine = createMemo(() => {
+    const { stamps, status } = record()
+    const full = `${props.selected + 1} / ${count()}`
+    const short = `${props.selected + 1}/${count()}`
+    const available = props.width - (!statusRow() && status ? status.length + 1 : 0)
+    for (const stamp of stamps) {
+      const remaining = available - Bun.stringWidth(stamp) - 1
+      if (remaining >= full.length) return { stamp, fraction: full }
+      if (remaining >= short.length) return { stamp, fraction: short }
+    }
+    return { stamp: "", fraction: short }
+  })
+  const statusLabel = () => {
+    const { status, shortStatus } = record()
+    if (status.length <= props.width) return status
+    return shortStatus.length <= props.width ? shortStatus : shortStatus.replace(" · Unknown", " ?")
+  }
+  const compactLabel = () => `#${props.selected + 1}`
+  const compactCountsWidth = () => available() - compactLabel().length - 1
 
   return (
-    <box height={2} flexShrink={0} overflow="hidden" onMouseDown={leftClick(props.focus)}>
-      <box flexDirection="row" height={1} flexShrink={0} gap={1} overflow="hidden"
-        onSizeChange={function () { setWidth(this.width) }}>
+    <box flexShrink={0} overflow="hidden">
+      <box flexDirection="row" height={slots() ? 3 : 1} flexShrink={0} overflow="hidden">
         {arrow("‹", -1)}
-        <Show when={items().length} fallback={
-          <text minWidth={0} flexShrink={1} wrapMode="none" truncate selectable={false}
-            fg={props.focused ? theme().text.feedback.info.base : theme().text.base}>{compact()}</text>
-        }>
-          <For each={items()}>
-            {(item) => item === gap
-              ? <text fg={theme().text.muted} selectable={false}>{gap}</text>
-              : <text wrapMode="none" flexShrink={0} selectable={false}
-                fg={item === props.selected + 1
-                  ? props.focused ? theme().text.feedback.info.base : theme().text.base : theme().text.muted}
-                bg={item === props.selected + 1 ? theme().background.raised.high : undefined}
-                onMouseUp={leftClick(() => select(item - 1))}>
-                {item === props.selected + 1 ? `[${item}]` : item}
-              </text>}
-          </For>
-        </Show>
+        <box flexGrow={1} minWidth={0} flexDirection="row" justifyContent="center" alignItems="center"
+          gap={tabGap} overflow="hidden" onMouseDown={leftClick(props.focus)}>
+          <Show when={slots()} fallback={
+            <>
+              <text minWidth={0} flexShrink={1} wrapMode="none" truncate selectable={false} fg={colors().accent}>
+                {compactLabel()}
+              </text>
+              <Show when={compactCountsWidth() >= 5}>
+                <Counts context={props.context} stats={editStats(props.changes[props.selected])} selectable={false}
+                  format={{ showUnknown: true, width: compactCountsWidth() }} />
+              </Show>
+            </>
+          }>
+            <For each={indices()}>
+              {(index) => {
+                const [hover, setHover] = createSignal(false)
+                const active = () => index === props.selected
+                return (
+                  <box width={tabWidth()} height={3} flexShrink={0} alignItems="center" overflow="hidden"
+                    backgroundColor={active() ? (hover() ? colors().selectedHover : colors().selected)
+                      : (hover() ? colors().hover : colors().normal)}
+                    onMouseOver={() => setHover(true)} onMouseOut={() => setHover(false)}
+                    onMouseUp={leftClick(() => {
+                      props.focus()
+                      select(index)
+                    })}>
+                    <text height={1} wrapMode="none" selectable={false} fg={active() ? colors().accent : theme().text.muted}>
+                      {`#${index + 1}`}
+                    </text>
+                    <Counts context={props.context} stats={editStats(props.changes[index])} selectable={false}
+                      format={{ showUnknown: true, width: tabWidth() }} />
+                    <text height={1} wrapMode="none" selectable={false} fg={active() ? colors().accent : colors().line}>
+                      {(active() ? "━" : "─").repeat(tabWidth())}
+                    </text>
+                  </box>
+                )
+              }}
+            </For>
+          </Show>
+        </box>
         {arrow("›", 1)}
       </box>
-      <box flexDirection="row" height={1} flexShrink={0} gap={1} overflow="hidden">
-        <text flexShrink={0} wrapMode="none" fg={theme().text.muted}>
-          {metadata().stamp}
-        </text>
-        <Show when={metadata().counts}>
-          <Counts context={props.context} stats={stats()} />
-        </Show>
-        <Show when={metadata().status}>
-          {(status) => <text minWidth={0} flexShrink={1} wrapMode="none" truncate
-            fg={props.change.incomplete ? theme().text.feedback.warning.base : theme().text.muted}>
-            {status()}
-          </text>}
-        </Show>
+      <box flexDirection="row" height={1} flexShrink={0} gap={1} justifyContent="space-between"
+        overflow="hidden" onMouseDown={leftClick(props.focus)}>
+        <box flexDirection="row" minWidth={0} flexShrink={1} gap={1}>
+          <text minWidth={0} flexShrink={1} wrapMode="none" fg={theme().text.muted}>{metadataLine().stamp}</text>
+          <Show when={!statusRow() && record().status}>
+            <text wrapMode="none" flexShrink={0} fg={warning()}>{record().status}</text>
+          </Show>
+        </box>
+        <text wrapMode="none" flexShrink={0} fg={theme().text.muted}>{metadataLine().fraction}</text>
       </box>
+      <Show when={statusRow()}>
+        <text height={1} wrapMode="none" truncate fg={warning()} onMouseDown={leftClick(props.focus)}>
+          {statusLabel()}
+        </text>
+      </Show>
     </box>
   )
 }

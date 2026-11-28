@@ -1,0 +1,282 @@
+import { expect, test } from "bun:test"
+import type { KeymapLayer, SlotClaim } from "@opencode/plugin/tui/context"
+import { RGBA, type ScrollBoxRenderable } from "@opentui/core"
+import { testRender, useRenderer } from "@opentui/solid"
+import { createSignal, Show, type JSX } from "solid-js"
+import { sumStatistics } from "../src/core/history"
+import type { FileHistory } from "../src/core/types"
+import type { HistoryState } from "../src/session-history"
+import plugin from "../src/tui"
+import { ChangesSidebar } from "../src/ui/changes-sidebar"
+import type { Context } from "../src/ui/presentation"
+import { assistant, changed, completed, edit } from "./fixtures/messages"
+
+const base = RGBA.fromHex("#eeeeee")
+const muted = RGBA.fromHex("#aaaaaa")
+const border = RGBA.fromHex("#555555")
+const added = RGBA.fromHex("#a0d070")
+const removed = RGBA.fromHex("#f07090")
+const theme = {
+  text: { base, muted },
+  border: { base: border },
+  background: { raised: { high: border } },
+  diff: { highlight: { added, removed } },
+}
+
+function file(path: string, counts: Partial<FileHistory> = {}): FileHistory {
+  return {
+    path, changes: [], lastModified: 0, operations: 1, additions: 0, deletions: 0,
+    unknownAdditions: 0, unknownDeletions: 0, incomplete: 0, ...counts,
+  }
+}
+
+function ready(files: FileHistory[]): HistoryState {
+  return { status: "ready", directory: "/work", history: { files, staged: false, ...sumStatistics(files) } }
+}
+
+async function sidebar(files: FileHistory[], width = 36, height = 24) {
+  const [state, setState] = createSignal(ready(files))
+  const opened: (string | undefined)[] = []
+  let scroll!: ScrollBoxRenderable
+  const ui = await testRender(() => (
+    <scrollbox height="100%" horizontalScrollbarOptions={{ visible: false }}
+      verticalScrollbarOptions={{ visible: false }} ref={(node) => { scroll = node }}>
+      <box flexShrink={0}>
+        <ChangesSidebar context={{ theme } as Context} state={state()} open={(path) => opened.push(path)} />
+      </box>
+    </scrollbox>
+  ), { width, height })
+  await ui.flush()
+  const rows = () => ui.captureCharFrame().split("\n").map((line) => line.trimEnd())
+  const line = (label: string) => rows().find((row) => row.includes(label)) ?? ""
+  async function click(label: string) {
+    const y = rows().findIndex((row) => row.includes(label))
+    expect(y).toBeGreaterThanOrEqual(0)
+    await ui.mockMouse.click(0, y)
+    await ui.flush()
+  }
+  return { ...ui, rows, line, click, opened, setState, scroll }
+}
+
+test("renders the compact tree, aligned count columns and distinct paths for same-named files", async () => {
+  await using ui = await sidebar([
+    file("/work/src/ui/deep/same.ts", { additions: 9 }),
+    file("/work/src/core/same.ts", { deletions: 17 }),
+    file("/work/README.md", { additions: 31, deletions: 2 }),
+    file("/work/unknown.ts", { unknownAdditions: 1, unknownDeletions: 1, incomplete: 1 }),
+    file("/work-backup/very/long/recognizable/external/write.ts", { additions: 8 }),
+  ])
+  expect(ui.rows()[0]).toMatch(/^Changes\s+5 files$/)
+  expect(ui.rows()[1]).toMatch(/^\+48\? -19\?\s+5 edits$/)
+  expect(ui.line("src/")).toBe("⌄ src/")
+  expect(ui.line("core/")).toBe("├─ ⌄ core/")
+  expect(ui.line("ui/deep/")).toBe("└─ ⌄ ui/deep/")
+  expect(ui.line("│  └─ same.ts")).toMatch(/-17$/)
+  expect(ui.line("   └─ same.ts").endsWith("+9")).toBe(true)
+  expect(ui.line("README.md")).toMatch(/^README\.md\s+\+31\s+-2$/)
+  expect(ui.line("unknown.ts")).toMatch(/^unknown\.ts\s+\?\s+\?$/)
+  const spans = ui.captureSpans().lines.flatMap((line) => line.spans)
+  expect(spans.find((span) => span.text.includes("+31"))?.fg).toEqual(added)
+  expect(spans.find((span) => span.text.includes("-17"))?.fg).toEqual(removed)
+  expect(spans.find((span) => span.text.includes("5 edits"))?.fg).toEqual(muted)
+  expect(ui.line("+9").indexOf("+9") + 2).toBe(ui.line("README.md").indexOf("+31") + 3)
+  expect(ui.line("-17").length).toBe(ui.line("README.md").length)
+  expect(ui.rows().indexOf(ui.line("Other files"))).toBeGreaterThan(ui.rows().indexOf(ui.line("README.md")))
+  expect(ui.line("external/")).toMatch(/…\/.*external\/$/)
+  expect(ui.line("View details ›")).toBe("View details ›")
+  expect(ui.captureCharFrame()).not.toMatch(/ctrl\+x|Full history/)
+
+  await ui.click("│  └─ same.ts")
+  await ui.click("   └─ same.ts")
+  await ui.click("write.ts")
+  await ui.click("View details ›")
+  expect(ui.opened).toEqual([
+    "/work/src/core/same.ts", "/work/src/ui/deep/same.ts",
+    "/work-backup/very/long/recognizable/external/write.ts", undefined,
+  ])
+})
+
+test("directory collapse aggregates descendants and survives a refresh that splits a compacted path", async () => {
+  const files = [
+    file("/work/src/ui/a.ts", { additions: 9, deletions: 2 }),
+    file("/work/src/ui/deep/b.ts", { additions: 93, unknownDeletions: 1 }),
+    file("/outside/c.ts", { deletions: 5 }),
+  ]
+  await using ui = await sidebar(files)
+
+  await ui.click("src/ui/")
+  expect(ui.line("src/ui/")).toMatch(/^› src\/ui\/\s+\+102\s+-2\?$/)
+  expect(ui.line("a.ts")).toBe("")
+  expect(ui.line("b.ts")).toBe("")
+  await ui.click("Other files")
+  expect(ui.line("Other files")).toMatch(/^› Other files\s+-5$/)
+  expect(ui.line("c.ts")).toBe("")
+  ui.setState({ status: "loading" })
+  await ui.flush()
+  expect(ui.line("src/ui/")).toContain("›")
+  ui.setState(ready([...files, file("/work/src/core/d.ts", { deletions: 12 })]))
+  await ui.flush()
+  expect(ui.line("src/")).toBe("⌄ src/")
+  expect(ui.line("ui/")).toMatch(/› ui\/\s+\+102\s+-2\?$/)
+  expect(ui.line("a.ts")).toBe("")
+  expect(ui.line("d.ts")).toContain("-12")
+  expect(ui.line("Other files")).toContain("›")
+  await ui.click("ui/")
+  expect(ui.line("a.ts")).toContain("+9")
+  expect(ui.line("b.ts")).toContain("?")
+  await ui.click("Other files")
+  await ui.click("/outside/")
+  expect(ui.line("/outside/")).toMatch(/› \/outside\/\s+-5$/)
+  expect(ui.line("c.ts")).toBe("")
+  await ui.click("/outside/")
+  expect(ui.line("c.ts")).toContain("-5")
+  expect(ui.opened).toEqual([])
+})
+
+test("ratio fills the measured width using known lines and the theme's colors", async () => {
+  await using ui = await sidebar([file("/work/a.ts", { additions: 12 })], 30)
+  function segments() {
+    return ui.captureSpans().lines.flatMap((line) => line.spans)
+      .filter((span) => /^[━─]+$/.test(span.text)).map((span) => [span.width, span.fg])
+  }
+  expect(segments()).toEqual([[30, added]])
+  expect(ui.captureCharFrame().split("\n").find((line) => line.startsWith("a.ts"))).toEndWith("+12   ")
+  ui.resize(20, 24)
+  await ui.flush()
+  expect(segments()).toEqual([[20, added]])
+  ui.setState(ready([file("/work/a.ts", { deletions: 12 })]))
+  await ui.flush()
+  expect(segments()).toEqual([[20, removed]])
+  ui.setState(ready([file("/work/a.ts", { unknownAdditions: 1, unknownDeletions: 1 })]))
+  await ui.flush()
+  expect(segments()).toEqual([[20, border]])
+  expect(ui.rows()[1]).toMatch(/^\? \?\s+1 edit$/)
+  ui.setState(ready([file("/work/a.ts", { additions: 8, deletions: 2, unknownAdditions: 1, operations: 2 })]))
+  await ui.flush()
+  expect(segments()).toEqual([[16, added], [4, removed]])
+  expect(ui.rows()[1]).toMatch(/^\+8\? -2\s+2 edits$/)
+  expect(ui.line("Other files")).toBe("")
+  ui.setState(ready([file("/work/a.ts", { additions: 1_000, deletions: 1 })]))
+  await ui.flush()
+  expect(segments()).toEqual([[19, added], [1, removed]])
+  ui.resize(8, 24)
+  await ui.flush()
+  expect(segments()).toEqual([[7, added], [1, removed]])
+  const fileRow = ui.rows().indexOf("a.ts")
+  expect(fileRow).toBeGreaterThan(2)
+  expect(ui.rows()[fileRow + 1]).toBe("+1000 -1")
+})
+
+test("a narrow, short sidebar scrolls to every file without clipping Unicode graphemes or counts", async () => {
+  const files = Array.from({ length: 128 }, (_, index) => {
+    const name = `项目/文件${String(index).padStart(3, "0")}-👩‍💻e\u0301.ts`
+    return file(`/work/${name}`, { additions: 12, deletions: 9 })
+  })
+  await using ui = await sidebar(files, 26, 10)
+  expect(ui.line("128 files")).toContain("128 files")
+  expect(ui.scroll.scrollHeight).toBeGreaterThan(128)
+  expect(ui.line("127-")).toBe("")
+  const first = ui.line("000-")
+  expect(first).toMatch(/…000-👩‍💻e\u0301\.ts\s+\+12\s+-9$/)
+  expect(Bun.stringWidth(first)).toBe(26)
+  await ui.mockMouse.scroll(4, 4, "down")
+  await ui.flush()
+  expect(ui.scroll.scrollTop).toBeGreaterThan(0)
+  ui.scroll.scrollTo(ui.scroll.scrollHeight)
+  await ui.flush()
+  expect(ui.line("127-")).toMatch(/…127-👩‍💻e\u0301\.ts\s+\+12\s+-9$/)
+  await ui.click("127-")
+  expect(ui.opened).toEqual([files.at(-1)?.path])
+  expect(ui.line("View details ›")).toBe("View details ›")
+  expect(ui.captureCharFrame()).not.toContain("more files")
+})
+
+test("sidebar clicks and the registered leader command open the existing history dialog", async () => {
+  const sessionID = "ses_one"
+  const target = changed("target.txt")
+  const message = assistant("msg_one", edit("first", "default.txt"),
+    completed("second", "edit", { path: "target.txt" }, "Edited target.txt (1 replacement)", {
+      files: [{ ...target, patch: target.patch.replace("5000", "7777") }],
+    }))
+  const black = RGBA.fromHex("#000000")
+  const feedback = { base }
+  const dialogTheme = {
+    ...theme,
+    text: { ...theme.text, faint: border, feedback: { info: feedback, error: feedback, success: feedback, warning: feedback } },
+    background: { base: black, raised: { base: black, high: border } },
+    diff: {
+      ...theme.diff,
+      text: { added, removed, context: base, hunkHeader: muted },
+      background: { added: black, removed: black, context: black },
+      lineNumber: { text: muted, background: { added: black, removed: black } },
+    },
+    scrollbar: { base: border },
+    syntax: {},
+    markdown: {},
+    hue: { accent: { 200: base } },
+    categorical: [{ 200: base }],
+    surface: () => dialogTheme,
+  }
+  const [dialog, setDialog] = createSignal<{ render: () => JSX.Element; onClose?: () => void }>()
+  const clear = () => {
+    dialog()?.onClose?.()
+    setDialog(undefined)
+  }
+  let global: KeymapLayer | undefined
+  await using ui = await testRender(() => {
+    let app: SlotClaim<"app"> | undefined
+    let slot: SlotClaim<"sidebar.content"> | undefined
+    plugin.setup({
+      renderer: useRenderer(),
+      theme: dialogTheme,
+      ui: {
+        router: { current: () => ({ type: "session", sessionID }) },
+        slot(claim: SlotClaim<"app"> | SlotClaim<"sidebar.content">) {
+          if (claim.append === "app") app = claim
+          if (claim.append === "sidebar.content") slot = claim
+        },
+        dialog: { show: (render: () => JSX.Element, onClose?: () => void) => setDialog({ render, onClose }),
+          set: () => {}, clear },
+      },
+      keymap: { layer(factory: () => KeymapLayer) {
+        const layer = factory()
+        if (layer.mode === "global") global = layer
+      } },
+      client: {
+        session: { get: async () => ({ location: { directory: "/work" } }) },
+        message: { list: async () => ({ data: [message], cursor: {} }) },
+      },
+      data: { listen: () => () => {} },
+    } as unknown as Context)
+    return (
+      <>
+        {app?.render({})}
+        <Show when={dialog()} fallback={<box width={38}>{slot?.render({ sessionID })}</box>}>
+          {(opened) => opened().render()}
+        </Show>
+      </>
+    )
+  }, { width: 106, height: 28 })
+
+  async function click(label: string) {
+    const frame = await ui.waitForFrame((text) => text.includes(label))
+    const y = frame.split("\n").findIndex((row) => row.includes(label))
+    await ui.mockMouse.click(2, y)
+  }
+  await click("target.txt")
+  const selected = await ui.waitForFrame((text) => text.includes("7777"))
+  expect(selected).toContain("Change history")
+  expect(selected).not.toContain("5000")
+  clear()
+  await click("View details ›")
+  const full = await ui.waitForFrame((text) => text.includes("5000") && text.includes("2 files"))
+  expect(full).toContain("Change history")
+  clear()
+
+  const command = global?.commands?.find((item) => item.id === "opencode-change-history.open")
+  expect(global?.bindings).toContain(command?.id)
+  expect(command?.bind).toBe("<leader>h")
+  expect(command?.slash?.name).toBe("changes")
+  await command?.run()
+  await ui.waitForFrame((text) => text.includes("Change history"))
+})

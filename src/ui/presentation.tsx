@@ -1,4 +1,4 @@
-import { MouseButton, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core"
+import { MouseButton, RGBA, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core"
 import type { Plugin } from "@opencode/plugin/tui"
 import { createEffect, createMemo, For, on, Show } from "solid-js"
 import { relativeLabel } from "../core/paths"
@@ -9,6 +9,7 @@ export type Context = Plugin.Context
 export type HistoryProps = { context: Context; state: HistoryState }
 export type PaneProps = { context: Context; focused: boolean; focus: () => void }
 type CountsProps = Pick<Statistics, "additions" | "deletions" | "unknownAdditions" | "unknownDeletions">
+type CountFormat = { hideZero?: boolean; showUnknown?: boolean; width?: number }
 export type CountColumns = { added: number; removed: number }
 
 export const visible = (text: string) => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "�")
@@ -23,23 +24,75 @@ export function leftClick(action: () => void) {
   }
 }
 
+export function tint(surface: RGBA, foreground: RGBA, amount: number) {
+  const overlay = foreground.a * amount
+  const base = surface.a * (1 - overlay)
+  const alpha = base + overlay
+  if (!alpha) return surface
+  return RGBA.fromValues(
+    (surface.r * base + foreground.r * overlay) / alpha,
+    (surface.g * base + foreground.g * overlay) / alpha,
+    (surface.b * base + foreground.b * overlay) / alpha,
+    alpha,
+  )
+}
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
+
+function takeStart(text: string, width: number) {
+  let used = 0
+  let result = ""
+  for (const { segment } of graphemes.segment(text)) {
+    const cells = Bun.stringWidth(segment)
+    if (used + cells > width) break
+    result += segment
+    used += cells
+  }
+  return result
+}
+
+function takeEnd(text: string, width: number) {
+  const result: string[] = []
+  let used = 0
+  for (const { segment } of Array.from(graphemes.segment(text)).reverse()) {
+    const cells = Bun.stringWidth(segment)
+    if (used + cells > width) break
+    result.push(segment)
+    used += cells
+  }
+  return result.reverse().join("")
+}
 
 /** Fit the path into terminal cells, spending the available width on the filename first. */
 export function pathTail(path: string, width: number): string {
   if (Bun.stringWidth(path) <= width) return path
   if (width < 2) return width === 1 ? "…" : ""
-  const tail = []
-  let available = width - 1
-  for (const { segment } of Array.from(graphemes.segment(path)).reverse()) {
-    const cells = Bun.stringWidth(segment)
-    if (cells > available) break
-    tail.push(segment)
-    available -= cells
-  }
-  const suffix = tail.reverse().join("")
+  const suffix = takeEnd(path, width - 1)
   const separator = suffix.indexOf("/")
-  return `…${separator < 0 ? suffix : suffix.slice(separator)}`
+  return `…${separator < 0 || separator === suffix.length - 1 ? suffix : suffix.slice(separator)}`
+}
+
+function extensionOf(text: string) {
+  const separator = Math.max(text.lastIndexOf("/"), text.lastIndexOf("\\"))
+  const dot = text.lastIndexOf(".")
+  return dot > separator + 1 && dot < text.length - 1 ? text.slice(dot) : ""
+}
+
+/**
+ * Fit a name into terminal cells while keeping both ends readable. The suffix is
+ * sized to keep the extension (and a little of the stem) visible.
+ */
+export function middleEllipsis(text: string, width: number): string {
+  const available = Math.max(0, Math.floor(width))
+  const cells = Bun.stringWidth(text)
+  if (cells <= available) return text
+  if (available <= 0) return ""
+  if (available === 1) return "…"
+  const extension = Bun.stringWidth(extensionOf(text))
+  const tailWidth = Math.min(available - 2, Math.max(Math.floor(available * 0.4), extension))
+  const tail = takeEnd(text, tailWidth)
+  const head = takeStart(text, available - 1 - Bun.stringWidth(tail))
+  return `${head}…${tail}`
 }
 
 // Keep the last successful view mounted during a reload.
@@ -69,17 +122,46 @@ export function keepScrollPosition(ids: () => readonly string[], getScroll: () =
   }))
 }
 
-export function countLabels(stats: CountsProps & Pick<Statistics, "operations">) {
-  return {
-    added: stats.operations > stats.unknownAdditions ? `+${stats.additions}` : "",
-    removed: stats.operations > stats.unknownDeletions ? `-${stats.deletions}` : "",
+const compactCounts = [3, 2, 1].map((maximumSignificantDigits) =>
+  new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits }))
+
+function fitCount(label: string, width: number) {
+  if (width < 1) return ""
+  if (label.length <= width) return label
+  const sign = label[0]
+  const suffix = label.endsWith("?") ? "?" : ""
+  const value = Number(label.slice(1, suffix ? -1 : undefined))
+  const budget = width - sign.length - suffix.length
+  if (budget < 1) return suffix || "…"
+  for (const formatter of compactCounts) {
+    const compact = formatter.format(value)
+    if (`~${compact}`.length <= budget) return `${sign}~${compact}${suffix}`
   }
+  for (const precision of [2, 1, 0]) {
+    const scientific = value.toExponential(precision).replace("e+", "e")
+    if (`~${scientific}`.length <= budget) return `${sign}~${scientific}${suffix}`
+  }
+  return `${sign}…${suffix}`
 }
 
-export function countColumns(stats: readonly Statistics[]): CountColumns {
+export function countLabels(stats: CountsProps & Pick<Statistics, "operations">, format: CountFormat = {}) {
+  function label(sign: string, count: number, unknown: number) {
+    if (format.showUnknown && unknown > 0) return count > 0 ? `${sign}${count}?` : "?"
+    if (stats.operations <= unknown || (format.hideZero && count === 0)) return ""
+    return `${sign}${count}`
+  }
+  const added = label("+", stats.additions, stats.unknownAdditions)
+  const removed = label("-", stats.deletions, stats.unknownDeletions)
+  if (format.width === undefined || countsWidth({ added, removed }) <= format.width) return { added, removed }
+  const cells = format.width - Number(!!added && !!removed)
+  const left = Math.min(added.length, Math.max(Math.floor(cells / 2), cells - removed.length))
+  return { added: fitCount(added, left), removed: fitCount(removed, cells - left) }
+}
+
+export function countColumns(stats: Iterable<Statistics>, format?: CountFormat): CountColumns {
   const columns = { added: 0, removed: 0 }
   for (const entry of stats) {
-    const counts = countLabels(entry)
+    const counts = countLabels(entry, format)
     columns.added = Math.max(columns.added, counts.added.length)
     columns.removed = Math.max(columns.removed, counts.removed.length)
   }
@@ -95,16 +177,18 @@ export function Counts(props: {
   context: Context
   stats: CountsProps & Pick<Statistics, "operations">
   columns?: CountColumns
+  format?: CountFormat
+  selectable?: boolean
 }) {
-  const labels = createMemo(() => countLabels(props.stats))
+  const labels = createMemo(() => countLabels(props.stats, props.format))
   return (
     <box flexDirection="row" gap={1} flexShrink={0}>
       <Show when={props.columns?.added || labels().added}>
-        <text fg={props.context.theme.diff.highlight.added} width={props.columns?.added}
+        <text fg={props.context.theme.diff.highlight.added} width={props.columns?.added} selectable={props.selectable ?? true}
           wrapMode="none" textAlign="right">{labels().added}</text>
       </Show>
       <Show when={props.columns?.removed || labels().removed}>
-        <text fg={props.context.theme.diff.highlight.removed} width={props.columns?.removed}
+        <text fg={props.context.theme.diff.highlight.removed} width={props.columns?.removed} selectable={props.selectable ?? true}
           wrapMode="none" textAlign="right">{labels().removed}</text>
       </Show>
     </box>
@@ -113,18 +197,19 @@ export function Counts(props: {
 
 export function Totals(props: { context: Context; stats: Statistics }) {
   return (
-    <box flexDirection="row" flexWrap="wrap" columnGap={2} minHeight={1}>
-      <Counts context={props.context} stats={props.stats} />
-      <text fg={props.context.theme.text.muted}>{plural(props.stats.operations, "edit")}</text>
+    <box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={1} minHeight={1} overflow="hidden">
+      <Counts context={props.context} stats={props.stats} format={{ hideZero: true, showUnknown: true }} />
+      <text wrapMode="none" truncate fg={props.context.theme.text.muted}>{plural(props.stats.operations, "edit")}</text>
     </box>
   )
 }
 
 export function Summary(props: { context: Context; stats: Statistics; files?: number; width: number }) {
   const theme = () => props.context.theme
+  const countsFormat = { hideZero: true } as const
   const layout = createMemo(() => {
     const { files, stats, width } = props
-    const counts = countsWidth(countLabels(stats))
+    const counts = countsWidth(countLabels(stats, countsFormat))
     const caption = `${files === undefined ? "" : `${plural(files, "file")} · `}${plural(stats.operations, "edit")}`
     const partial = stats.incomplete ? `Partial · ${stats.incomplete} incomplete` : ""
     const short = stats.incomplete ? `Partial ${stats.incomplete}` : ""
@@ -140,7 +225,7 @@ export function Summary(props: { context: Context; stats: Statistics; files?: nu
       <box height={1} flexShrink={0} flexDirection="row" gap={layout().gap} overflow="hidden">
         <text wrapMode="none" truncate minWidth={0} flexShrink={1} fg={theme().text.muted}>{layout().caption}</text>
         <Show when={layout().counts}>
-          <Counts context={props.context} stats={props.stats} />
+          <Counts context={props.context} stats={props.stats} format={countsFormat} />
         </Show>
         <Show when={layout().status}>
           {(label) => <text wrapMode="none" truncate minWidth={0} flexShrink={1}
@@ -148,7 +233,7 @@ export function Summary(props: { context: Context; stats: Statistics; files?: nu
         </Show>
       </box>
       <Show when={layout().below}>
-        <Counts context={props.context} stats={props.stats} />
+        <Counts context={props.context} stats={props.stats} format={countsFormat} />
       </Show>
     </box>
   )

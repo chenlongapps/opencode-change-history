@@ -1,0 +1,163 @@
+import { createMemo, createSignal, For, Show } from "solid-js"
+import { sumStatistics } from "../core/history"
+import type { History, Statistics } from "../core/types"
+import { externalID, fileTree, sortFiles, visibleTree, type Folder, type Row } from "./file-tree"
+import {
+  Counts, countColumns, countsWidth, HistoryStatus, inline, leftClick, pathTail, plural, Totals, useHistory,
+  type Context, type CountColumns, type HistoryProps,
+} from "./presentation"
+
+const countFormat = { hideZero: true, showUnknown: true }
+
+function Ratio(props: { context: Context; history: History; width: number }) {
+  const theme = () => props.context.theme
+  const known = () => props.history.additions + props.history.deletions
+  const addedCells = () => {
+    const { additions, deletions } = props.history
+    if (!additions) return 0
+    if (!deletions) return props.width
+    const rounded = Math.round(props.width * additions / known())
+    return props.width < 2 ? rounded : Math.max(1, Math.min(props.width - 1, rounded))
+  }
+  return (
+    <text height={1} wrapMode="none" selectable={false} fg={theme().border.base}>
+      <Show when={known()} fallback={"─".repeat(props.width)}>
+        <span style={{ fg: theme().diff.highlight.added }}>{"━".repeat(addedCells())}</span>
+        <span style={{ fg: theme().diff.highlight.removed }}>{"━".repeat(props.width - addedCells())}</span>
+      </Show>
+    </text>
+  )
+}
+
+function treeLabel(row: Row, collapsed: boolean, width: number) {
+  const path = row.kind === "folder" && !row.name.endsWith("/") ? `${row.name}/` : row.name
+  const name = inline(row.id === externalID ? "Other files" : path)
+  const marker = row.kind === "folder" && width > 0 ? `${collapsed ? "›" : "⌄"}${width > 2 ? " " : ""}` : ""
+  const budget = width - Bun.stringWidth(marker)
+  const branches: string[] = []
+  for (let item = row; item.parent; item = item.parent) {
+    branches.push(item === row ? (item.last ? "└─ " : "├─ ") : (item.last ? "   " : "│  "))
+  }
+  // Prefer room for the name over indentation when the terminal is narrow.
+  const indent = budget - Math.min(Bun.stringWidth(name), Math.ceil(budget / 2))
+  const prefix = branches.slice(0, Math.floor(indent / 3)).reverse().join("")
+  return { prefix, marker, name: pathTail(name, budget - Bun.stringWidth(prefix)) }
+}
+
+function SidebarRow(props: {
+  context: Context
+  row: Row
+  stats?: Statistics
+  columns: CountColumns
+  width: number
+  collapsed: boolean
+  activate: () => void
+}) {
+  const theme = () => props.context.theme
+  const [hover, setHover] = createSignal(false)
+  const countWidth = () => props.stats ? countsWidth(props.columns) : 0
+  const stacked = () => countWidth() > 0 && props.width <= countWidth()
+  const label = createMemo(() => {
+    const available = props.width - countWidth()
+    const width = stacked() ? props.width : available - Number(countWidth() > 0 && available > 1)
+    return treeLabel(props.row, props.collapsed, width)
+  })
+  return (
+    <box flexDirection={stacked() ? "column" : "row"} justifyContent="space-between" flexShrink={0}
+      height={stacked() ? 2 : 1} overflow="hidden"
+      backgroundColor={hover() ? theme().background.raised.high : undefined}
+      onMouseOver={() => setHover(true)} onMouseOut={() => setHover(false)} onMouseUp={leftClick(props.activate)}>
+      <text height={1} flexShrink={1} minWidth={0} wrapMode="none" selectable={false}
+        fg={props.row.kind === "file" ? theme().text.base : theme().text.muted}>
+        <span style={{ fg: theme().border.base }}>{label().prefix}</span>{label().marker}{label().name}
+      </text>
+      <Show when={countWidth() ? props.stats : undefined}>
+        {(stats) => <Counts context={props.context} stats={stats()} columns={props.columns} format={countFormat} />}
+      </Show>
+    </box>
+  )
+}
+
+export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => void }) {
+  const theme = () => props.context.theme
+  const ready = useHistory(() => props.state)
+  const history = () => ready()?.history
+  const [width, setWidth] = createSignal(0)
+  const [collapsed, setCollapsed] = createSignal(new Set<string>())
+  const hierarchy = createMemo(() => {
+    const value = ready()
+    const directory = value?.directory ?? ""
+    return fileTree(sortFiles(value?.history.files ?? [], "Path", directory), directory, { foldersFirst: true })
+  })
+  const statistics = createMemo(() => {
+    const stats = new Map<string, Statistics>()
+    function collect(row: Row): Statistics {
+      const total = row.kind === "file" ? row.file : sumStatistics(Array.from(row.children.values(), collect))
+      stats.set(row.id, total)
+      return total
+    }
+    for (const row of hierarchy().roots.values()) collect(row)
+    return stats
+  })
+  // Size both columns before blanking known zeroes, even in a one-sided session.
+  const columns = createMemo(() => countColumns(statistics().values(), { showUnknown: true }))
+  const isCollapsed = (folder: Folder) => folder.chain.some((id) => collapsed().has(id))
+  const rows = createMemo(() => visibleTree(hierarchy().roots, isCollapsed))
+  const entries = createMemo(() => new Map(rows().map((row) => [row.id, row])))
+  const ids = createMemo(() => [...entries().keys()])
+
+  function toggle(folder: Folder) {
+    const next = new Set(collapsed())
+    // Use the full compacted path; if a refresh splits the chain, leave new siblings visible.
+    if (isCollapsed(folder)) {
+      for (const id of folder.chain) next.delete(id)
+    } else {
+      next.add(folder.chain.at(-1)!)
+    }
+    setCollapsed(next)
+  }
+
+  return (
+    // The host scrolls sidebar.content; this section contributes its full height.
+    <box width="100%" flexShrink={0} onSizeChange={function () { setWidth(this.width) }}>
+      <box flexDirection="row" justifyContent="space-between" columnGap={1} onMouseUp={leftClick(() => props.open())}>
+        <text wrapMode="none" truncate minWidth={0} selectable={false} fg={theme().text.base}><b>Changes</b></text>
+        <Show when={history()}>
+          {(summary) => <text wrapMode="none" truncate minWidth={0} selectable={false} fg={theme().text.muted}>
+            {plural(summary().files.length, "file")}
+          </text>}
+        </Show>
+      </box>
+      <Show when={history()?.files.length ? history() : undefined}>
+        {(summary) => (
+          <>
+            <Totals context={props.context} stats={summary()} />
+            <Ratio context={props.context} history={summary()} width={width()} />
+          </>
+        )}
+      </Show>
+      <HistoryStatus context={props.context} state={props.state} history={history()} />
+      <For each={ids()}>
+        {(id) => {
+          const initial = entries().get(id)!
+          const row = () => entries().get(id) ?? initial
+          const closed = () => {
+            const item = row()
+            return item.kind === "folder" && isCollapsed(item)
+          }
+          return (
+            <SidebarRow context={props.context} row={row()} collapsed={closed()} width={width()} columns={columns()}
+              stats={row().kind === "file" || closed() ? statistics().get(id) : undefined}
+              activate={() => {
+                const item = row()
+                if (item.kind === "folder") toggle(item)
+                else props.open(item.file.path)
+              }} />
+          )
+        }}
+      </For>
+      <text marginTop={1} wrapMode="none" truncate selectable={false} fg={theme().text.muted}
+        onMouseUp={leftClick(() => props.open())}>View details ›</text>
+    </box>
+  )
+}

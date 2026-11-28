@@ -25,7 +25,7 @@
    OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/absolute/path/to/opencode-change-history"]}' opencode
    ```
 
-3. 打开现有会话或开始新会话。侧边栏的 **Changes** 显示累计统计、已知增删行的比例和最近修改的六个文件。点击 **Full history** 打开居中的 **Change history** 弹窗，点击文件则直接查看该文件的最新 Diff。也可按 `Ctrl+X` 再按 `H`（跟随 OpenCode 的 Leader 键设置）、输入 `/changes`，或在命令面板选择 **Session change history**。
+3. 打开现有会话或开始新会话。侧边栏的 **Changes** 显示累计统计、已知增删行的比例和所有已记录变更的文件。点击目录可展开或折叠，工作目录外的文件归在 **Other files**，统计中的 `?` 表示行数不完整。点击 **View details ›** 打开居中的 **Change history** 弹窗，点击文件则直接查看该文件的最新 Diff。也可按 `Ctrl+X` 再按 `H`（跟随 OpenCode 的 Leader 键设置）、输入 `/changes`，或在命令面板选择 **Session change history**。
 
 宽终端左侧显示文件树，右侧通过横向编号切换历史，下面始终是当前记录的 Diff。窄终端可点击详情中的 **‹ Files** 返回文件列表，并用 `Enter` 或点击文件查看详情。`Tab` / `Shift+Tab` 在文件、历史和 Diff 之间切换焦点：文件区用 `↑` / `↓` 选择，用 `←` / `→` 折叠、展开或进入目录；历史区可点击编号，或用 `←` / `→` 切换、`Home` / `End` 跳到首尾。Diff 默认不换行，聚焦后可用方向键滚动。`Page Up` / `Page Down` 滚动当前可读区域，`v` 切换树形／平铺，`s` 切换排序，`r` 刷新，`Esc` 关闭弹窗。工作目录之外的文件归入默认折叠的 **External files**。打开文件时默认选中最新记录；刷新时只要当前记录仍存在，就保留选中项和 Diff 阅读位置。
 

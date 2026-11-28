@@ -2,7 +2,7 @@ import { generateSyntax } from "@opencode/theme/tui"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js"
 import type { RecordedChange } from "../core/types"
-import { hasHunks, leftClick, pathLabel, visible, type Context, type PaneProps } from "./presentation"
+import { hasHunks, leftClick, pathLabel, tint, visible, type PaneProps } from "./presentation"
 
 // OpenTUI's built-in parsers; unsupported types still get the native Diff colors.
 const filetypes = new Map([
@@ -39,6 +39,10 @@ export function DiffView(props: PaneProps & {
   scrollRef: (scroll: ScrollBoxRenderable) => void
 }) {
   const theme = () => props.context.theme
+  const horizontalThumb = createMemo(() => {
+    const dialog = theme().surface("dialog")
+    return tint(dialog.background.base, dialog.scrollbar.base, props.focused ? 0.8 : 0.55)
+  })
   const [width, setWidth] = createSignal(0)
   const syntax = createMemo(() => {
     const style = generateSyntax(theme(), props.context.renderer.nativeScene)
@@ -94,6 +98,7 @@ export function DiffView(props: PaneProps & {
     <scrollbox flexGrow={1} minHeight={0} minWidth={0} scrollX scrollY focusable={false}
       onMouseDown={leftClick(props.focus)}
       scrollbarOptions={{ trackOptions: { foregroundColor: theme().scrollbar.base } }}
+      horizontalScrollbarOptions={{ trackOptions: { foregroundColor: horizontalThumb() } }}
       ref={(node) => {
         scroll = node
         props.scrollRef(node)
