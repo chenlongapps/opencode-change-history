@@ -3,7 +3,10 @@ import { filePath } from "./paths"
 import type { FileHistory, History, RecordedChange, Statistics } from "./types"
 
 function emptyStatistics(): Statistics {
-  return { operations: 0, additions: 0, deletions: 0, unknownAdditions: 0, unknownDeletions: 0, incomplete: 0 }
+  return {
+    operations: 0, additions: 0, deletions: 0, estimatedAdditions: 0,
+    unknownAdditions: 0, unknownDeletions: 0, incomplete: 0,
+  }
 }
 
 export function sumStatistics(entries: Iterable<Statistics>): Statistics {
@@ -12,6 +15,7 @@ export function sumStatistics(entries: Iterable<Statistics>): Statistics {
     total.operations += entry.operations
     total.additions += entry.additions
     total.deletions += entry.deletions
+    total.estimatedAdditions += entry.estimatedAdditions
     total.unknownAdditions += entry.unknownAdditions
     total.unknownDeletions += entry.unknownDeletions
     total.incomplete += entry.incomplete
@@ -25,6 +29,7 @@ function count(stats: Statistics, change: RecordedChange) {
   else stats.additions += change.additions
   if (change.deletions === undefined) stats.unknownDeletions++
   else stats.deletions += change.deletions
+  if (change.estimatedAdditions !== undefined) stats.estimatedAdditions += change.estimatedAdditions
   if (change.incomplete) stats.incomplete++
 }
 

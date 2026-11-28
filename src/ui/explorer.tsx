@@ -4,7 +4,8 @@ import type { FileHistory } from "../core/types"
 import { externalID, fileID, fileTree, sortFiles, sortModes, visibleTree, type Folder, type Row, type SortMode } from "./file-tree"
 import type { TreeMetrics } from "./layout"
 import {
-  Counts, countColumns, countsWidth, inline, keepScrollPosition, leftClick, middleEllipsis, type PaneProps,
+  Counts, countColumns, countsWidth, createHover, hoverColor, inline, keepScrollPosition, leftClick, middleEllipsis,
+  type PaneProps,
 } from "./presentation"
 
 const countFormat = { hideZero: true, showUnknown: true } as const
@@ -107,6 +108,8 @@ export function Explorer(props: PaneProps & {
 }) {
   const model = props.model
   const theme = () => props.context.theme
+  const modeHover = createHover()
+  const sortHover = createHover()
   const [width, setWidth] = createSignal(0)
   const shortcut = (key: string) => width() >= 22 ? `${key} ` : ""
   const statsWidth = createMemo(() => countsWidth(model.columns()))
@@ -190,9 +193,13 @@ export function Explorer(props: PaneProps & {
           fg={props.focused ? theme().text.feedback.info.base : theme().text.muted}><b>Files</b></text>
         <Show when={model.rows().length}>
           <box flexDirection="row" gap={1} overflow="hidden">
-            <text wrapMode="none" selectable={false} fg={theme().text.muted}
+            <text wrapMode="none" selectable={false}
+              fg={modeHover.hovered() ? hoverColor(theme()) : theme().text.muted}
+              onMouseOver={modeHover.onMouseOver} onMouseOut={modeHover.onMouseOut}
               onMouseUp={leftClick(() => changeView(model.toggleMode))}>{`${shortcut("v")}${model.mode()}`}</text>
-            <text wrapMode="none" selectable={false} fg={theme().text.muted}
+            <text wrapMode="none" selectable={false}
+              fg={sortHover.hovered() ? hoverColor(theme()) : theme().text.muted}
+              onMouseOver={sortHover.onMouseOver} onMouseOut={sortHover.onMouseOut}
               onMouseUp={leftClick(() => changeView(model.cycleSort))}>
               {`${shortcut("s")}${width() < 25 && model.sort() === "Known lines" ? "Lines" : model.sort()}`}
             </text>

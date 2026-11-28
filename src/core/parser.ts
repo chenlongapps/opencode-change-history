@@ -206,10 +206,19 @@ function toolDetails(tool: Tool & { state: Extract<Tool["state"], { status: "com
   if (typeof metadata.diff === "string") return [recorded(path, status, metadata.diff, metadata)]
   if (typeof input.content !== "string" && !write && !pathString(metadata.filepath)) return []
   // A write's input is the proposed content; formatting may have changed it before completion.
-  const fragments = status === "added" && typeof input.content === "string"
-    ? [snippet(path, prefixedLines(input.content, "+"))]
-    : []
-  return [{ ...fromInput(path, status, fragments), source: write ? "result" : "input", deletions: status === "added" ? 0 : undefined }]
+  // For a confirmed creation it is still the only available volume estimate, so keep it out of
+  // `additions` and expose it as an explicitly approximate count.
+  const lines = status === "added" && typeof input.content === "string" ? prefixedLines(input.content, "+") : []
+  const preview = snippet(path, lines)
+  const estimatedAdditions = status === "added" && lines.length > 0 && metadata.truncated !== true
+    ? lines.length
+    : undefined
+  return [{
+    ...fromInput(path, status, preview ? [preview] : []),
+    source: write ? "result" : "input",
+    deletions: status === "added" ? 0 : undefined,
+    estimatedAdditions,
+  }]
 }
 
 export function parseMessage(sessionID: string, message: Message): ParsedMessage {

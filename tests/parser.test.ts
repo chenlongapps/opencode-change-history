@@ -39,7 +39,7 @@ test("ignore failure, interrupted, running and shell calls without structured fi
   expect(parsed.changes).toEqual([])
 })
 
-test("missing V2 write diffs keep unknown counts and only preview input for confirmed creation", () => {
+test("missing V2 write diffs keep recorded counts unknown and estimate a confirmed creation from input", () => {
   const input = { path: "hello.ts", content: "const answer = 42\n" }
   const found = parseMessage("ses_one", assistant(
     "msg_write",
@@ -47,15 +47,45 @@ test("missing V2 write diffs keep unknown counts and only preview input for conf
     completed("overwrite", "write", input, "Wrote file successfully: hello.ts"),
     completed("edit", "edit", { path: "hello.ts", oldString: "42", newString: "43", replaceAll: true }, "Edited hello.ts (5 replacements)"),
   )).changes
-  expect(found[0]).toMatchObject({ path: "hello.ts", kind: "added", source: "result", deletions: 0, diffQuality: "partial" })
+  expect(found[0]).toMatchObject({
+    path: "hello.ts", kind: "added", source: "result", deletions: 0, diffQuality: "partial", estimatedAdditions: 1,
+  })
   expect(found[0].fragments?.[0]).toContain("+const answer = 42")
   expect(found[0].additions).toBeUndefined()
   expect(found[1]).toMatchObject({ kind: "modified", diffQuality: "missing" })
   expect(found[1].additions).toBeUndefined()
-  expect(found[1].deletions).toBeUndefined()
+  expect(found[1].estimatedAdditions).toBeUndefined()
   expect(found[2]).toMatchObject({ source: "input", diffQuality: "partial" })
   expect(found[2].fragments?.[0]).toContain("-42\n+43")
   expect(found[2].additions).toBeUndefined()
+  expect(found[2].estimatedAdditions).toBeUndefined()
+})
+
+test("estimate only confirmed write creations from the submitted content", () => {
+  const changes = parseMessage("ses_one", assistant(
+    "msg_estimate",
+    completed("crlf", "write", { path: "crlf.ts", content: "one\r\n\r\ntwo\r\n" }, "Created file successfully: crlf.ts"),
+    completed("empty", "write", { path: "empty.ts", content: "" }, "Created file successfully: empty.ts"),
+    completed("overwrite", "write", { path: "old.ts", content: "one\ntwo\n" }, "Wrote file successfully: old.ts"),
+    completed("truncated", "write", { path: "big.ts", content: "one\ntwo\n" }, "Created file successfully: big.ts",
+      { truncated: true }),
+    completed("exists", "write", { path: "exists.ts", content: "one\ntwo\n" }, "", { exists: false }),
+    completed("recorded", "write", { path: "recorded.ts", content: "one\ntwo\n" },
+      "Created file successfully: recorded.ts",
+      { diff: "--- recorded.ts\n+++ recorded.ts\n@@ -0,0 +1,1 @@\n+one\n" }),
+  )).changes
+  expect(changes.map(({ path, estimatedAdditions }) => [path, estimatedAdditions])).toEqual([
+    ["crlf.ts", 3],
+    ["empty.ts", undefined],
+    ["old.ts", undefined],
+    ["big.ts", undefined],
+    ["exists.ts", 2],
+    ["recorded.ts", undefined],
+  ])
+  expect(changes[0].fragments?.[0]).toContain("+one\n+\n+two")
+  expect(changes[0].additions).toBeUndefined()
+  expect(changes[4].additions).toBeUndefined()
+  expect(changes[5]).toMatchObject({ additions: 1, deletions: 0, diffQuality: "recorded" })
 })
 
 test("multi-file patches preserve file operation order and identify moves", () => {

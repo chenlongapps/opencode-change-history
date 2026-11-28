@@ -12,11 +12,12 @@ const muted = RGBA.fromHex("#a8a8a8")
 const faint = RGBA.fromHex("#666666")
 const accent = RGBA.fromHex("#aac9ff")
 const background = RGBA.fromHex("#181818")
+const hoverBackground = RGBA.fromHex("#2a2a2a")
 const added = RGBA.fromHex("#a0d070")
 const removed = RGBA.fromHex("#f07090")
 const theme = {
   text: { base, muted, faint, feedback: { info: { base: accent }, warning: { base } } },
-  background: { base: background },
+  background: { base: background, raised: { base: background, high: hoverBackground } },
   diff: { highlight: { added, removed } },
   surface: () => theme,
 }
@@ -126,6 +127,41 @@ test("slides only at the edges, keeps the tab visible on resize and clicks any t
   await ui.resize(15)
   expect(ui.rows()[0]).toMatch(/^‹\s+#100\s+.*›$/)
   expect(ui.rows()[1]).toMatch(/^\p{Nd}{2}.\p{Nd}{2} 100 \/ 100$/u)
+})
+
+test("hovers only the enabled navigation arrow", async () => {
+  await using ui = await history([change(1), change(2)], 60)
+  expect(ui.at(0, 1)?.bg).not.toEqual(hoverBackground)
+  expect(ui.at(59, 1)?.bg).not.toEqual(hoverBackground)
+
+  await ui.mockMouse.moveTo(0, 1)
+  await ui.flush()
+  expect(ui.at(0, 1)?.bg).toEqual(hoverBackground)
+
+  await ui.mockMouse.moveTo(59, 1)
+  await ui.flush()
+  expect(ui.at(59, 1)?.bg).not.toEqual(hoverBackground)
+  expect(ui.at(0, 1)?.bg).not.toEqual(hoverBackground)
+})
+
+test("renders submitted-write estimates as approximate counts and status", async () => {
+  await using ui = await history([
+    change(1, {
+      kind: "added", additions: undefined, deletions: 0, estimatedAdditions: 34,
+      diffQuality: "partial", incomplete: true,
+    }),
+    change(2, { additions: 29, deletions: 2, estimatedAdditions: 34, incomplete: true }),
+  ], 100)
+  expect(ui.rows()[1]).toContain("+~34 -0")
+  expect(ui.rows()[1]).toContain("+~63 -2")
+  const x = ui.rows()[2].indexOf("─")
+  await ui.mockMouse.click(x, 0)
+  await ui.flush()
+  const status = ui.rows().join("\n")
+  expect(status).toContain("Created")
+  expect(status).toContain("Partial preview")
+  expect(status).toContain("Estimated additions")
+  expect(status).not.toContain("Some counts unknown")
 })
 
 test("preserves unknown counts and marks any abbreviated value as approximate", async () => {

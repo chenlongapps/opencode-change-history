@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js"
 import type { RecordedChange } from "../core/types"
-import { Counts, hasHunks, leftClick, tint, type PaneProps } from "./presentation"
+import { Counts, createHover, hasHunks, hoverBackground, leftClick, tint, type PaneProps } from "./presentation"
 
 const minTabWidth = 12
 const maxTabWidth = 20
@@ -17,6 +17,10 @@ function recordMetadata(change: RecordedChange) {
   const started = change.timeSource === "start"
   const kind = kinds[change.kind]
   const unknown = Number(change.additions === undefined) + Number(change.deletions === undefined)
+  const estimated = change.estimatedAdditions !== undefined
+  const counts = estimated
+    ? (unknown > 1 ? "Estimated additions · Some counts unknown" : "Estimated additions")
+    : unknown === 2 ? "Counts unknown" : unknown ? "Some counts unknown" : ""
   let diff = ""
   if (change.diffQuality === "partial") diff = "Partial preview"
   else if (change.diffQuality === "missing") diff = change.diff ? "Incomplete Diff" : "No Diff"
@@ -27,9 +31,9 @@ function recordMetadata(change: RecordedChange) {
       `${started ? "Started " : ""}${time} · Turn ${change.turn ?? "?"}`,
       `${started ? "~" : ""}${time} ${turn}`, `${minutes} ${turn}`, minutes, turn,
     ],
-    status: [kind, diff, unknown === 2 ? "Counts unknown" : unknown ? "Some counts unknown" : ""].filter(Boolean).join(" · "),
+    status: [kind, diff, counts].filter(Boolean).join(" · "),
     shortStatus: [change.incomplete ? "Partial" : kind || (diff === "No textual Diff" ? "No hunks" : diff),
-      unknown ? "Unknown" : ""].filter(Boolean).join(" · "),
+      unknown ? (estimated ? "Estimated" : "Unknown") : ""].filter(Boolean).join(" · "),
   }
 }
 
@@ -38,6 +42,7 @@ function editStats(change: RecordedChange) {
     operations: 1,
     additions: change.additions ?? 0,
     deletions: change.deletions ?? 0,
+    estimatedAdditions: change.estimatedAdditions ?? 0,
     unknownAdditions: Number(change.additions === undefined),
     unknownDeletions: Number(change.deletions === undefined),
   }
@@ -101,9 +106,12 @@ export function HistoryNav(props: PaneProps & {
 
   const arrow = (symbol: string, delta: number) => {
     const enabled = () => props.selected + delta >= 0 && props.selected + delta < count()
+    const hover = createHover()
     return (
       <box width={arrowCells()} height="100%" flexShrink={0} justifyContent="center"
         alignItems={delta < 0 ? "flex-start" : "flex-end"}
+        backgroundColor={hover.hovered() && enabled() ? hoverBackground(theme()) : undefined}
+        onMouseOver={hover.onMouseOver} onMouseOut={hover.onMouseOut}
         onMouseUp={leftClick(() => {
           if (!enabled()) return
           props.focus()

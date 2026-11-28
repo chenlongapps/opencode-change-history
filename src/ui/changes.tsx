@@ -7,8 +7,8 @@ import { DiffView } from "./diff-view"
 import { HistoryNav } from "./history-nav"
 import { clampTreeWidth, splitLayout } from "./layout"
 import {
-  Counts, countLabels, countsWidth, HistoryStatus, KeyHints, leftClick, middleEllipsis, pathLabel, plural, Summary,
-  tint, useHistory, type Context, type Hint, type HistoryProps,
+  Counts, countLabels, countsWidth, createHover, HistoryStatus, hoverColor, KeyHints, leftClick, middleEllipsis,
+  pathLabel, plural, Summary, tint, useHistory, type Context, type Hint, type HistoryProps,
 } from "./presentation"
 
 const noFiles: readonly FileHistory[] = []
@@ -43,6 +43,7 @@ function FileHeader(props: {
   context: Context; file: FileHistory; path: string; width: number; spaced: boolean; back?: () => void
 }) {
   const theme = () => props.context.theme
+  const backHover = createHover()
   const countsFormat = { hideZero: true, showUnknown: true } as const
   const layout = createMemo(() => {
     const { file, width } = props
@@ -72,7 +73,9 @@ function FileHeader(props: {
           <b>{middleEllipsis(props.path, layout().pathWidth)}</b>
         </text>
         <Show when={props.back}>
-          {(back) => <text flexShrink={0} wrapMode="none" selectable={false} fg={theme().text.feedback.info.base}
+          {(back) => <text flexShrink={0} wrapMode="none" selectable={false}
+            fg={backHover.hovered() ? hoverColor(theme()) : theme().text.feedback.info.base}
+            onMouseOver={backHover.onMouseOver} onMouseOut={backHover.onMouseOut}
             onMouseUp={leftClick(back())}>{layout().back}</text>}
         </Show>
       </box>
@@ -91,6 +94,7 @@ function FileHeader(props: {
 
 export function ChangesDialog(props: HistoryProps & { request?: { path: string }; close: () => void; refresh: () => void }) {
   const theme = () => props.context.theme
+  const escHover = createHover()
   const divider = createMemo(() => {
     const { background, text } = theme().surface("dialog")
     return tint(background.base, text.base, 0.16)
@@ -226,8 +230,8 @@ export function ChangesDialog(props: HistoryProps & { request?: { path: string }
     items.unshift(["Tab", compact ? "" : "Focus", () => switchPane(1)])
     if (focused() === "diff") items.unshift(["↑↓/←→", compact ? "" : "Pan", focusDiff])
     else {
-      if (wide() || focused() === "history") items.unshift(["←→", "History", focusHistory])
-      if (wide() || focused() === "files") items.unshift(["↑↓", "Files", focusFiles])
+      if (wide() || focused() === "history") items.unshift(["←→", "History"])
+      if (wide() || focused() === "files") items.unshift(["↑↓", "Files"])
       if (!wide() && focused() === "files" && width() >= 30) items.splice(1, 0, ["Enter", "Open"])
     }
     if (width() >= 62) items.push(["PgUp/PgDn", "Scroll"])
@@ -240,7 +244,9 @@ export function ChangesDialog(props: HistoryProps & { request?: { path: string }
       <box flexShrink={0}>
         <box flexDirection="row" justifyContent="space-between">
           <text minWidth={0} flexShrink={1} wrapMode="none" truncate fg={theme().text.base}><b>Change history</b></text>
-          <text flexShrink={0} fg={theme().text.muted} selectable={false} onMouseUp={leftClick(props.close)}>esc</text>
+          <text flexShrink={0} fg={escHover.hovered() ? hoverColor(theme()) : theme().text.muted} selectable={false}
+            onMouseOver={escHover.onMouseOver} onMouseOut={escHover.onMouseOut}
+            onMouseUp={leftClick(props.close)}>esc</text>
         </box>
         <Show when={history()}>
           {(summary) => <Summary context={props.context} stats={summary()} files={summary().files.length} width={width()} />}

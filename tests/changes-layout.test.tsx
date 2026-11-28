@@ -16,7 +16,10 @@ const black = RGBA.fromHex("#000000")
 const added = RGBA.fromHex("#a0d070")
 const removed = RGBA.fromHex("#f07090")
 const theme = {
-  text: { base, muted, faint: border, feedback: { info: { base }, warning: { base }, error: { base }, success: { base } } },
+  text: {
+    base, muted, faint: border, action: { secondary: { hovered: base } },
+    feedback: { info: { base }, warning: { base }, error: { base }, success: { base } },
+  },
   border: { base: border },
   background: { base: black, raised: { base: border, high: border } },
   diff: { highlight: { added, removed } },
@@ -26,7 +29,7 @@ const theme = {
 
 function file(path: string, counts: Partial<FileHistory> = {}): FileHistory {
   return {
-    path, changes: [], lastModified: 0, operations: 1, additions: 0, deletions: 0,
+    path, changes: [], lastModified: 0, operations: 1, additions: 0, deletions: 0, estimatedAdditions: 0,
     unknownAdditions: 0, unknownDeletions: 0, incomplete: 0, ...counts,
   }
 }
@@ -57,6 +60,13 @@ test("file rows reserve both count columns, hide known zeroes and ellipsize the 
 
   const rows = ui.captureCharFrame().split("\n").map((line) => line.trimEnd())
   const line = (label: string) => rows.find((row) => row.includes(label)) ?? ""
+  const at = (x: number, y: number) => {
+    let start = 0
+    return ui.captureSpans().lines[y].spans.find(({ width }) => {
+      start += width
+      return start > x
+    })
+  }
   expect(line("changes-")).toContain("…")
   expect(line("changes-")).toMatch(/\+2\s+-1$/)
   const testNav = rows.find((row) => row.includes("+160")) ?? ""
@@ -70,6 +80,17 @@ test("file rows reserve both count columns, hide known zeroes and ellipsize the 
   expect(new Set(counted.map((row) => Bun.stringWidth(row))).size).toBe(1)
   expect(line("timeline.tsx").indexOf("-224")).toBe(line("timeline.tsx").lastIndexOf("-224"))
   expect(line("timeline.tsx").endsWith("-224")).toBe(true)
+
+  const treeY = rows.findIndex((row) => row.includes("v Tree"))
+  expect(treeY).toBeGreaterThanOrEqual(0)
+  const treeX = rows[treeY].indexOf("Tree")
+  expect(at(treeX, treeY)?.fg).toEqual(muted)
+  await ui.mockMouse.moveTo(treeX, treeY)
+  await ui.flush()
+  expect(at(treeX, treeY)?.fg).toEqual(base)
+  await ui.mockMouse.moveTo(treeX, treeY + 1)
+  await ui.flush()
+  expect(at(treeX, treeY)?.fg).toEqual(muted)
 })
 
 test("deep paths, wide characters and large counts survive a terminal resize", async () => {
@@ -96,6 +117,44 @@ test("deep paths, wide characters and large counts survive a terminal resize", a
   expect(frame).toContain("+123456")
   expect(frame).toContain("-987654")
   expect(frame.split("\n").every((line) => Bun.stringWidth(line) <= 60)).toBe(true)
+})
+
+test("hovers clickable key hints", async () => {
+  const context = { theme, keymap: { layer: () => {} } } as unknown as Context
+  await using ui = await testRender(() => (
+    <ChangesDialog context={context} state={ready(files)} close={() => {}} refresh={() => {}} />
+  ), { width: 100, height: 30 })
+  await ui.flush()
+
+  const rows = ui.captureCharFrame().split("\n")
+  const y = rows.findIndex((row) => row.includes("Refresh"))
+  expect(y).toBeGreaterThanOrEqual(0)
+  const x = rows[y].indexOf("Refresh")
+  const at = (x: number, y: number) => {
+    let start = 0
+    return ui.captureSpans().lines[y].spans.find(({ width }) => {
+      start += width
+      return start > x
+    })
+  }
+  expect(at(x, y)?.fg).toEqual(muted)
+  await ui.mockMouse.moveTo(x, y)
+  await ui.flush()
+  expect(at(x, y)?.fg).toEqual(base)
+  await ui.mockMouse.moveTo(x, y - 1)
+  await ui.flush()
+  expect(at(x, y)?.fg).toEqual(muted)
+
+  // Navigation reminders are keyboard hints, not clickable controls.
+  const filesY = rows.findIndex((row) => row.includes("↑↓ Files") && row.includes("←→ History"))
+  expect(filesY).toBeGreaterThanOrEqual(0)
+  for (const label of ["Files", "History"]) {
+    const hintX = rows[filesY].indexOf(label)
+    expect(at(hintX, filesY)?.fg).toEqual(muted)
+    await ui.mockMouse.moveTo(hintX, filesY)
+    await ui.flush()
+    expect(at(hintX, filesY)?.fg).toEqual(muted)
+  }
 })
 
 test("the divider drags in both directions, keeps counts visible and restores the width", async () => {

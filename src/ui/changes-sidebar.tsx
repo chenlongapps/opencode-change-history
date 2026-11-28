@@ -3,7 +3,8 @@ import { sumStatistics } from "../core/history"
 import type { History, Statistics } from "../core/types"
 import { externalID, fileTree, sortFiles, visibleTree, type Folder, type Row } from "./file-tree"
 import {
-  Counts, countColumns, countsWidth, HistoryStatus, inline, leftClick, pathTail, plural, Totals, useHistory,
+  Counts, countColumns, countsWidth, createHover, HistoryStatus, hoverBackground, hoverColor, inline, leftClick, pathTail,
+  plural, Totals, useHistory,
   type Context, type CountColumns, type HistoryProps,
 } from "./presentation"
 
@@ -11,9 +12,12 @@ const countFormat = { hideZero: true, showUnknown: true }
 
 function Ratio(props: { context: Context; history: History; width: number }) {
   const theme = () => props.context.theme
-  const known = () => props.history.additions + props.history.deletions
+  // Include submitted-write estimates so the ratio follows the displayed counts.
+  const added = () => props.history.additions + props.history.estimatedAdditions
+  const known = () => added() + props.history.deletions
   const addedCells = () => {
-    const { additions, deletions } = props.history
+    const additions = added()
+    const { deletions } = props.history
     if (!additions) return 0
     if (!deletions) return props.width
     const rounded = Math.round(props.width * additions / known())
@@ -65,7 +69,7 @@ function SidebarRow(props: {
   return (
     <box flexDirection={stacked() ? "column" : "row"} justifyContent="space-between" flexShrink={0}
       height={stacked() ? 2 : 1} overflow="hidden"
-      backgroundColor={hover() ? theme().background.raised.high : undefined}
+      backgroundColor={hover() ? hoverBackground(theme()) : undefined}
       onMouseOver={() => setHover(true)} onMouseOut={() => setHover(false)} onMouseUp={leftClick(props.activate)}>
       <text height={1} flexShrink={1} minWidth={0} wrapMode="none" selectable={false}
         fg={props.row.kind === "file" ? theme().text.base : theme().text.muted}>
@@ -80,6 +84,8 @@ function SidebarRow(props: {
 
 export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => void }) {
   const theme = () => props.context.theme
+  const header = createHover()
+  const details = createHover()
   const ready = useHistory(() => props.state)
   const history = () => ready()?.history
   const [width, setWidth] = createSignal(0)
@@ -120,7 +126,10 @@ export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => 
   return (
     // The host scrolls sidebar.content; this section contributes its full height.
     <box width="100%" flexShrink={0} onSizeChange={function () { setWidth(this.width) }}>
-      <box flexDirection="row" justifyContent="space-between" columnGap={1} onMouseUp={leftClick(() => props.open())}>
+      <box flexDirection="row" justifyContent="space-between" columnGap={1}
+        backgroundColor={header.hovered() ? hoverBackground(theme()) : undefined}
+        onMouseOver={header.onMouseOver} onMouseOut={header.onMouseOut}
+        onMouseUp={leftClick(() => props.open())}>
         <text wrapMode="none" truncate minWidth={0} selectable={false} fg={theme().text.base}><b>Changes</b></text>
         <Show when={history()}>
           {(summary) => <text wrapMode="none" truncate minWidth={0} selectable={false} fg={theme().text.muted}>
@@ -156,8 +165,13 @@ export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => 
           )
         }}
       </For>
-      <text marginTop={1} wrapMode="none" truncate selectable={false} fg={theme().text.muted}
-        onMouseUp={leftClick(() => props.open())}>View details ›</text>
+      <box height={1} marginTop={1} flexShrink={0}
+        backgroundColor={details.hovered() ? hoverBackground(theme()) : undefined}
+        onMouseOver={details.onMouseOver} onMouseOut={details.onMouseOut}
+        onMouseUp={leftClick(() => props.open())}>
+        <text height={1} wrapMode="none" truncate selectable={false}
+          fg={details.hovered() ? hoverColor(theme()) : theme().text.muted}>View details ›</text>
+      </box>
     </box>
   )
 }

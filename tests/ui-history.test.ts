@@ -5,7 +5,7 @@ import { fileTree } from "../src/ui/file-tree"
 import { countLabels } from "../src/ui/presentation"
 
 const file = (path: string, lastModified = 0): FileHistory => ({
-  path, lastModified, changes: [], operations: 1, additions: 0, deletions: 0,
+  path, lastModified, changes: [], operations: 1, additions: 0, deletions: 0, estimatedAdditions: 0,
   unknownAdditions: 0, unknownDeletions: 0, incomplete: 0,
 })
 
@@ -52,9 +52,25 @@ describe("file explorer", () => {
 
 test("summary counts display only known values, including a confirmed zero", () => {
   expect(countLabels({
-    operations: 3, additions: 57, deletions: 0, unknownAdditions: 1, unknownDeletions: 3,
+    operations: 3, additions: 57, deletions: 0, estimatedAdditions: 0, unknownAdditions: 1, unknownDeletions: 3,
   })).toEqual({ added: "+57", removed: "" })
   expect(countLabels({
-    operations: 3, additions: 57, deletions: 0, unknownAdditions: 1, unknownDeletions: 2,
+    operations: 3, additions: 57, deletions: 0, estimatedAdditions: 0, unknownAdditions: 1, unknownDeletions: 2,
   })).toEqual({ added: "+57", removed: "-0" })
+})
+
+test("submitted-write estimates display as approximate totals", () => {
+  const format = { hideZero: true, showUnknown: true } as const
+  expect(countLabels({
+    operations: 2, additions: 29, deletions: 2, estimatedAdditions: 34, unknownAdditions: 1, unknownDeletions: 0,
+  }, format)).toEqual({ added: "+~63", removed: "-2" })
+  expect(countLabels({
+    operations: 1, additions: 0, deletions: 0, estimatedAdditions: 34, unknownAdditions: 1, unknownDeletions: 0,
+  }, format)).toEqual({ added: "+~34", removed: "" })
+  expect(countLabels({
+    operations: 1, additions: 0, deletions: 0, estimatedAdditions: 0, unknownAdditions: 1, unknownDeletions: 1,
+  }, format)).toEqual({ added: "?", removed: "?" })
+  expect(countLabels({
+    operations: 1, additions: 0, deletions: 0, estimatedAdditions: 12_345, unknownAdditions: 1, unknownDeletions: 0,
+  }, { ...format, width: 5 })).toEqual({ added: "+~12K", removed: "" })
 })

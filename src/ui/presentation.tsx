@@ -1,6 +1,6 @@
 import { MouseButton, RGBA, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core"
 import type { Plugin } from "@opencode/plugin/tui"
-import { createEffect, createMemo, For, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import { relativeLabel } from "../core/paths"
 import type { History, RecordedChange, Statistics } from "../core/types"
 import type { HistoryState } from "../session-history"
@@ -8,7 +8,8 @@ import type { HistoryState } from "../session-history"
 export type Context = Plugin.Context
 export type HistoryProps = { context: Context; state: HistoryState }
 export type PaneProps = { context: Context; focused: boolean; focus: () => void }
-type CountsProps = Pick<Statistics, "additions" | "deletions" | "unknownAdditions" | "unknownDeletions">
+type CountsProps = Pick<Statistics,
+  "additions" | "deletions" | "estimatedAdditions" | "unknownAdditions" | "unknownDeletions">
 type CountFormat = { hideZero?: boolean; showUnknown?: boolean; width?: number }
 export type CountColumns = { added: number; removed: number }
 
@@ -22,6 +23,26 @@ export function leftClick(action: () => void) {
   return (event: MouseEvent) => {
     if (event.button === MouseButton.LEFT) action()
   }
+}
+
+/** Mouse-over state for a clickable element, matching the official TUI's hover handling. */
+export function createHover() {
+  const [hovered, setHovered] = createSignal(false)
+  return {
+    hovered,
+    onMouseOver: () => setHovered(true),
+    onMouseOut: () => setHovered(false),
+  }
+}
+
+/** Official inline-link hover color; falls back for partial test and preview themes. */
+export function hoverColor(theme: Context["theme"]) {
+  return theme.text.action?.secondary?.hovered ?? theme.text.base
+}
+
+/** Official row/button hover surface; partial themes simply skip the band. */
+export function hoverBackground(theme: Context["theme"]) {
+  return theme.background.raised?.high
 }
 
 export function tint(surface: RGBA, foreground: RGBA, amount: number) {
@@ -128,11 +149,16 @@ const compactCounts = [3, 2, 1].map((maximumSignificantDigits) =>
 function fitCount(label: string, width: number) {
   if (width < 1) return ""
   if (label.length <= width) return label
-  const sign = label[0]
-  const suffix = label.endsWith("?") ? "?" : ""
-  const value = Number(label.slice(1, suffix ? -1 : undefined))
+  // Keep the sign and the unknown marker while replacing the value with a compact form.
+  const sign = label[0] === "?" ? "" : label[0] ?? ""
+  const rest = label.slice(sign.length)
+  const estimated = rest.startsWith("~")
+  const suffix = rest.endsWith("?") ? "?" : ""
+  const value = Number(rest.slice(estimated ? 1 : 0, suffix ? -1 : undefined))
   const budget = width - sign.length - suffix.length
   if (budget < 1) return suffix || "…"
+  if (!Number.isFinite(value)) return suffix || "…"
+  // Compact and scientific forms are rounded, so they are marked approximate as well.
   for (const formatter of compactCounts) {
     const compact = formatter.format(value)
     if (`~${compact}`.length <= budget) return `${sign}~${compact}${suffix}`
@@ -145,12 +171,15 @@ function fitCount(label: string, width: number) {
 }
 
 export function countLabels(stats: CountsProps & Pick<Statistics, "operations">, format: CountFormat = {}) {
-  function label(sign: string, count: number, unknown: number) {
-    if (format.showUnknown && unknown > 0) return count > 0 ? `${sign}${count}?` : "?"
-    if (stats.operations <= unknown || (format.hideZero && count === 0)) return ""
-    return `${sign}${count}`
+  function label(sign: string, count: number, unknown: number, estimated = 0) {
+    // A submitted write preview supplies a magnitude but never a recorded line count.
+    const approximate = estimated > 0
+    if (format.showUnknown && unknown > 0 && !approximate) return count > 0 ? `${sign}${count}?` : "?"
+    if (stats.operations <= unknown && !approximate) return ""
+    if (format.hideZero && count === 0 && !approximate) return ""
+    return approximate ? `${sign}~${count + estimated}` : `${sign}${count}`
   }
-  const added = label("+", stats.additions, stats.unknownAdditions)
+  const added = label("+", stats.additions, stats.unknownAdditions, stats.estimatedAdditions)
   const removed = label("-", stats.deletions, stats.unknownDeletions)
   if (format.width === undefined || countsWidth({ added, removed }) <= format.width) return { added, removed }
   const cells = format.width - Number(!!added && !!removed)
@@ -274,12 +303,17 @@ export function KeyHints(props: { context: Context; items: readonly Hint[]; sing
     <box flexDirection="row" flexWrap={props.singleLine ? "no-wrap" : "wrap"}
       height={props.singleLine ? 1 : undefined} columnGap={2} flexShrink={0} overflow="hidden">
       <For each={props.items}>
-        {([key, label, action]) => (
-          <text wrapMode="none" selectable={false} flexShrink={0}
-            onMouseUp={action && leftClick(action)} fg={theme().text.muted}>
-            <span style={{ fg: theme().text.base }}>{key}</span>{label ? ` ${label}` : ""}
-          </text>
-        )}
+        {([key, label, action]) => {
+          const hover = createHover()
+          return (
+            <text wrapMode="none" selectable={false} flexShrink={0}
+              onMouseOver={action && hover.onMouseOver} onMouseOut={action && hover.onMouseOut}
+              onMouseUp={action && leftClick(action)}
+              fg={action && hover.hovered() ? hoverColor(theme()) : theme().text.muted}>
+              <span style={{ fg: theme().text.base }}>{key}</span>{label ? ` ${label}` : ""}
+            </text>
+          )
+        }}
       </For>
     </box>
   )

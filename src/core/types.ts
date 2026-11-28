@@ -16,6 +16,8 @@ export interface Change extends LineCounts {
   path: string
   previousPath?: string
   kind: ChangeKind
+  /** Additions inferred from a confirmed write's submitted content, never a recorded count. */
+  estimatedAdditions?: number
   diff?: string
   fragments?: string[]
   diffQuality: "recorded" | "partial" | "missing"
@@ -32,6 +34,7 @@ export interface Statistics {
   operations: number
   additions: number
   deletions: number
+  estimatedAdditions: number
   unknownAdditions: number
   unknownDeletions: number
   incomplete: number

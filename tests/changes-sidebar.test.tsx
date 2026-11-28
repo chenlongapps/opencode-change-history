@@ -17,15 +17,15 @@ const border = RGBA.fromHex("#555555")
 const added = RGBA.fromHex("#a0d070")
 const removed = RGBA.fromHex("#f07090")
 const theme = {
-  text: { base, muted },
+  text: { base, muted, action: { secondary: { hovered: base } } },
   border: { base: border },
-  background: { raised: { high: border } },
+  background: { raised: { base: border, high: border } },
   diff: { highlight: { added, removed } },
 }
 
 function file(path: string, counts: Partial<FileHistory> = {}): FileHistory {
   return {
-    path, changes: [], lastModified: 0, operations: 1, additions: 0, deletions: 0,
+    path, changes: [], lastModified: 0, operations: 1, additions: 0, deletions: 0, estimatedAdditions: 0,
     unknownAdditions: 0, unknownDeletions: 0, incomplete: 0, ...counts,
   }
 }
@@ -55,7 +55,14 @@ async function sidebar(files: FileHistory[], width = 36, height = 24) {
     await ui.mockMouse.click(0, y)
     await ui.flush()
   }
-  return { ...ui, rows, line, click, opened, setState, scroll }
+  const at = (x: number, y: number) => {
+    let start = 0
+    return ui.captureSpans().lines[y].spans.find(({ width }) => {
+      start += width
+      return start > x
+    })
+  }
+  return { ...ui, rows, line, click, at, opened, setState, scroll }
 }
 
 test("renders the compact tree, aligned count columns and distinct paths for same-named files", async () => {
@@ -94,6 +101,27 @@ test("renders the compact tree, aligned count columns and distinct paths for sam
     "/work/src/core/same.ts", "/work/src/ui/deep/same.ts",
     "/work-backup/very/long/recognizable/external/write.ts", undefined,
   ])
+})
+
+test("hover highlights the clickable header and View details row", async () => {
+  await using ui = await sidebar([file("/work/a.ts", { additions: 2 })])
+  const details = ui.rows().findIndex((row) => row.includes("View details ›"))
+  expect(details).toBeGreaterThan(0)
+  expect(ui.at(1, 0)?.bg).not.toEqual(border)
+  expect(ui.at(1, details)?.bg).not.toEqual(border)
+
+  await ui.mockMouse.moveTo(1, 0)
+  await ui.flush()
+  expect(ui.at(1, 0)?.bg).toEqual(border)
+
+  await ui.mockMouse.moveTo(1, details)
+  await ui.flush()
+  expect(ui.at(1, details)?.bg).toEqual(border)
+  expect(ui.at(1, 0)?.bg).not.toEqual(border)
+
+  await ui.mockMouse.moveTo(1, details + 1)
+  await ui.flush()
+  expect(ui.at(1, details)?.bg).not.toEqual(border)
 })
 
 test("directory collapse aggregates descendants and survives a refresh that splits a compacted path", async () => {
@@ -151,6 +179,10 @@ test("ratio fills the measured width using known lines and the theme's colors", 
   await ui.flush()
   expect(segments()).toEqual([[20, border]])
   expect(ui.rows()[1]).toMatch(/^\? \?\s+1 edit$/)
+  ui.setState(ready([file("/work/a.ts", { estimatedAdditions: 8, unknownAdditions: 1 })]))
+  await ui.flush()
+  expect(segments()).toEqual([[20, added]])
+  expect(ui.rows()[1]).toMatch(/^\+~8\s+1 edit$/)
   ui.setState(ready([file("/work/a.ts", { additions: 8, deletions: 2, unknownAdditions: 1, operations: 2 })]))
   await ui.flush()
   expect(segments()).toEqual([[16, added], [4, removed]])

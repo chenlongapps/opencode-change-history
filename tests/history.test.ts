@@ -32,6 +32,22 @@ test("aggregate chronological edits and count known additions/deletions rather t
   expect(history(data, "/work", "msg_fork_10")).toMatchObject({ staged: true, operations: 1 })
 })
 
+test("aggregate submitted-write estimates separately from recorded counts", () => {
+  const data = [
+    assistant("msg_create", completed("create", "write", { path: "a.ts", content: "one\ntwo\nthree\n" },
+      "Created file successfully: a.ts")),
+    assistant("msg_edit", edit("edit", "a.ts")),
+  ]
+  const result = history(data)
+  expect(result).toMatchObject({
+    operations: 2, additions: 1, deletions: 1, estimatedAdditions: 3,
+    unknownAdditions: 1, unknownDeletions: 0, incomplete: 1,
+  })
+  expect(result.files[0]).toMatchObject({ additions: 1, deletions: 1, estimatedAdditions: 3, incomplete: 1 })
+  expect(result.files[0].changes[0]).toMatchObject({ estimatedAdditions: 3 })
+  expect(result.files[0].changes[0].additions).toBeUndefined()
+})
+
 test("normalize paths on the server platform lexically, including drive, UNC and machine paths", () => {
   expect(filePath("src\\main.ts", "c:\\work")).toBe("C:/work/src/main.ts")
   expect(filePath("C:/work/src/./main.ts", "c:\\work")).toBe("C:/work/src/main.ts")
