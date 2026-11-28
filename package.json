@@ -1,31 +1,72 @@
 {
   "name": "opencode-change-history",
   "version": "0.1.0",
-  "description": "View recorded file changes in the current OpenCode session",
+  "description": "Browse recorded file changes and diffs for the current OpenCode terminal session.",
   "type": "module",
+  "author": "Chenlong (https://github.com/chenlongapps)",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chenlongapps/opencode-change-history.git"
+  },
+  "homepage": "https://github.com/chenlongapps/opencode-change-history#readme",
+  "bugs": {
+    "url": "https://github.com/chenlongapps/opencode-change-history/issues"
+  },
+  "keywords": ["opencode", "opencode-plugin", "tui", "change-history", "diff"],
+  "packageManager": "bun@1.4.2",
   "exports": {
     "./tui": "./src/tui.tsx"
   },
-  "files": ["src"],
+  "files": [
+    "README.zh-CN.md",
+    "CHANGELOG.md",
+    "CHANGELOG.zh-CN.md",
+    "src/tui.tsx",
+    "src/session-history.ts",
+    "src/core/diff.ts",
+    "src/core/history.ts",
+    "src/core/parser.ts",
+    "src/core/patch-input.ts",
+    "src/core/paths.ts",
+    "src/core/types.ts",
+    "src/ui/changes-sidebar.tsx",
+    "src/ui/changes.tsx",
+    "src/ui/diff-view.tsx",
+    "src/ui/explorer.tsx",
+    "src/ui/file-tree.ts",
+    "src/ui/history-nav.tsx",
+    "src/ui/layout.ts",
+    "src/ui/presentation.tsx"
+  ],
   "scripts": {
     "test": "bun test",
-    "check": "tsc --noEmit",
-    "build": "tsc --noEmit",
-    "prepack": "npm run build"
+    "check": "tsc --noEmit"
   },
   "dependencies": {
-    "@opencode/plugin": "2.4.2",
     "@opencode/theme": "2.4.2"
   },
   "peerDependencies": {
-    "@opentui/core": ">=0.9.9 <0.10",
-    "@opentui/solid": ">=0.9.9 <0.10",
-    "solid-js": "^1.9.17"
+    "@opentui/core": "0.9.9",
+    "@opentui/solid": "0.9.9",
+    "solid-js": "1.9.17"
+  },
+  "peerDependenciesMeta": {
+    "@opentui/core": { "optional": true },
+    "@opentui/solid": { "optional": true },
+    "solid-js": { "optional": true }
   },
   "devDependencies": {
     "@opencode/client": "2.4.2",
+    "@opencode/plugin": "2.4.2",
+    "@opentui/core": "0.9.9",
+    "@opentui/solid": "0.9.9",
     "@types/bun": "^1.3.0",
+    "solid-js": "1.9.17",
     "typescript": "^6.0.0"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
   }
 }

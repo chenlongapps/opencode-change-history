@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: packages
+      - name: Publish verified archive to npm
+        env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          version="${TAG_NAME#v}"
+          spec="opencode-change-history@$version"
+          if result=$(npm view "$spec" version --json --prefer-online); then
+            if [[ "$(jq -r . <<< "$result")" != "$version" ]]; then
+              echo "Unexpected response for $spec: $result" >&2
+              exit 1
+            fi
+            echo "$spec is already published; skipping npm publish."
+            exit 0
+          elif [[ "$(jq -r '.error.code' <<< "$result")" != E404 ]]; then
+            echo "Could not determine whether $spec is published: $result" >&2
+            exit 1
+          fi
+
+          dist_tag=latest
+          if [[ "${version%%+*}" == *-* ]]; then
+            dist_tag=next
+          fi
+          npm publish "packages/opencode-change-history-$version.tgz" --tag "$dist_tag"
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG_NAME: ${{ github.ref_name }}
+    steps:
+      - name: Create GitHub Release
+        run: |
+          if draft=$(gh release view "$TAG_NAME" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [[ "$draft" == true ]]; then
+              echo "A draft GitHub Release for $TAG_NAME already exists; review it before publishing." >&2
+              exit 1
+            fi
+            echo "A GitHub Release for $TAG_NAME already exists."
+            exit 0
+          fi
+          flags=()
+          if [[ "${TAG_NAME%%+*}" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG_NAME" --verify-tag --generate-notes "${flags[@]}"
