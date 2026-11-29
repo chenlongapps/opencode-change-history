@@ -5,6 +5,10 @@ on:
     branches: ['**']
   pull_request:
   workflow_call:
+    inputs:
+      release_tag:
+        description: Tag for the verified npm archive
+        type: string
 
 permissions:
   contents: read
@@ -21,9 +25,9 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - name: Verify release tag
-        if: github.ref_type == 'tag'
+        if: inputs.release_tag != '' || github.ref_type == 'tag'
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ inputs.release_tag || github.ref_name }}
         run: |
           version=$(node -p 'require("./package.json").version')
           if [[ "$TAG_NAME" != "v$version" ]]; then
@@ -43,7 +47,7 @@ jobs:
           node scripts/check-package.mjs "$archive"
           echo "path=$archive" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.ref_type == 'tag'
+        if: inputs.release_tag != '' || github.ref_type == 'tag'
         with:
           name: npm-package
           path: ${{ steps.pack.outputs.path }}

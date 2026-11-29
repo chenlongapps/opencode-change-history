@@ -2,22 +2,93 @@ name: Release
 
 on:
   push:
+    branches: [main]
+    paths: [package.json]
     tags: ['v*']
 
 permissions: {}
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  group: npm-release
+  queue: max
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: github.ref_type == 'branch'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect release version
+        id: release
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
+            echo "No earlier main commit to compare; skipping publication."
+            exit 0
+          fi
+
+          read_version='JSON.parse(require("node:fs").readFileSync(0, "utf8")).version'
+          previous=$(git show "$BEFORE_SHA:package.json" | node -p "$read_version")
+          version=$(node -p "$read_version" < package.json)
+          if [[ "$version" == "$previous" ]]; then
+            echo "Package version is still $version; skipping publication."
+            exit 0
+          fi
+
+          git check-ref-format "refs/tags/v$version"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
   verify:
+    needs: prepare
+    if: needs.prepare.outputs.tag != ''
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
+    with:
+      release_tag: ${{ needs.prepare.outputs.tag }}
+
+  tag:
+    needs: [prepare, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create or verify release tag
+        if: github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ needs.prepare.outputs.tag }}
+        run: |
+          ref="refs/tags/$TAG_NAME"
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG_NAME" --jq '.[].ref')
+          if ! grep -Fxq "$ref" <<< "$refs"; then
+            gh api --method POST "repos/$GH_REPO/git/refs" --silent \
+              -f ref="$ref" -f sha="$GITHUB_SHA"
+          fi
+
+          tag_sha=$(gh api "repos/$GH_REPO/commits/$ref" --jq .sha)
+          if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+            echo "Tag $TAG_NAME points to $tag_sha, expected $GITHUB_SHA." >&2
+            exit 1
+          fi
 
   publish:
-    needs: verify
+    needs: [prepare, tag]
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -33,7 +104,7 @@ jobs:
       - name: Publish verified archive to npm
         env:
           NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ needs.prepare.outputs.tag }}
         run: |
           version="${TAG_NAME#v}"
           spec="opencode-change-history@$version"
@@ -56,14 +127,14 @@ jobs:
           npm publish "./packages/opencode-change-history-$version.tgz" --tag "$dist_tag"
 
   github-release:
-    needs: publish
+    needs: [prepare, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG_NAME: ${{ github.ref_name }}
+      TAG_NAME: ${{ needs.prepare.outputs.tag }}
     steps:
       - name: Create GitHub Release
         run: |
