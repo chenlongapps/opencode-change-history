@@ -360,7 +360,10 @@ test("sidebar clicks and the registered leader command open the existing history
         if (layer.mode === "global") global = layer
       } },
       client: {
-        session: { get: async () => ({ location: { directory: "/work" } }) },
+        session: {
+          get: async () => ({ location: { directory: "/work" }, time: { created: 0 } }),
+          list: async () => ({ data: [], cursor: {} }),
+        },
         message: { list: async () => ({ data: [message], cursor: {} }) },
       },
       data: { listen: () => () => {} },

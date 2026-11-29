@@ -40,7 +40,8 @@ Validation was performed against the local OpenCode 2.4.2 database (read-only):
 | `patch` / `apply_patch` | `input.patchText` with `*** Begin Patch` grammar; native `metadata.files[]` patches and counts | Exact counts from chunks; state replay; reverse replay |
 | Native Diff | Unified hunks, `\ No newline at end of file`, optional `Index:` header | Authoritative recorded counts and Diff when valid |
 | `execute` / third-party tools | `metadata.files[]` with optional patch/counts | Recorded counts; state replay when a Diff is present |
-| `task` | `metadata.sessionId` (or `input.task_id` / `<task id="...">`) identifies the child session | Child session messages are loaded, ordered under the parent task message, and bounded by the child session directory and revert |
+| Session ancestry | `session.list({ parentID })` returns `SessionInfo.parentID` and opaque cursors; `session.created.data.parentID` is available before tool completion | Recursive discovery and live updates; each child has its own transcript and revert boundary |
+| `subagent` / legacy `task` | Native `metadata.sessionID` and follow-up `input.sessionID`; legacy `metadata.sessionId`, `input.task_id`, and `<task id="...">` | Turn attribution and compatibility discovery |
 
 Important upstream gaps confirmed:
 
@@ -163,10 +164,10 @@ Rules:
 | Automatic formatting | Write volume reflects submitted content; a later complete Read proves the formatted file but does not rewrite the volume. Edit/patch state can be verified backwards |
 | Truncated tool output | Write volume is estimated from the recorded fragment (`~`) or unknown (`?`); Read output is never a complete baseline |
 | Code Mode | Structured `execute` file metadata retained, including when the program later failed |
-| Subagents | Included under the parent task message when the task result exposes the child session ID; child directory and revert boundary respected; nested depth limit 4 |
+| Subagents | Discovered through API pagination and live creation events; independent transcript, directory, and revert boundary; visited IDs and scan budgets bound the traversal |
 | Session recovery / fork | Ordered by server sequence; duplicate change IDs skipped |
 | Undo / redo | Boundary re-evaluated from remaining messages; history rebuilt in memory |
-| Concurrent tools / duplicate events | Content order preserved; IDs deduplicate repeated deliveries |
+| Concurrent tools / duplicate events | Within-session order preserved; non-overlapping tool intervals can share baselines across sessions. Overlapping or unordered access breaks replay on shared paths; IDs deduplicate repeated deliveries |
 | `replaceAll` without a count | Exact when a verified baseline supplies the occurrence count; otherwise `ambiguous_replace` |
 | Unknown trailing newline | Write volume is unaffected; newline-only edit/diff comparisons can stay `?` with `trailing_newline_unknown` instead of guessing |
 
@@ -222,6 +223,6 @@ Other limits that cannot be solved from session messages alone:
 - Truncated or missing write content cannot provide an exact full volume.
 - Formatting that happens without a later complete Read is unobservable, and it does not change submitted write volume.
 - External/Shell changes not represented by a recorded tool are unobservable.
-- Subagent sessions deeper than four nested task levels, or deleted/inaccessible child sessions, are skipped.
+- Deleted children are excluded, and diagnostic logs report inaccessible sessions and scan limits. A fresh transcript cannot identify an undone child launch if OpenCode has already deleted its parent message and retained the child.
 - Path aliases, symlinks and unrecorded working directories cannot be resolved
   retroactively.

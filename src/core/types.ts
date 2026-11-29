@@ -26,6 +26,7 @@ export type CountQuality = "recorded" | "derived" | "reconstructed" | "estimated
 export type ReasonCode =
   | "no_baseline"
   | "baseline_conflict"
+  | "concurrent_file_activity"
   | "truncated_input"
   | "truncated_output"
   | "truncated_read"
@@ -72,6 +73,12 @@ export interface PatchOperation {
   addedContent?: string
 }
 
+/** Bounds on when the tool could have observed or changed the file. */
+export interface ToolInterval {
+  start: number
+  end?: number
+}
+
 export interface Change extends LineCounts {
   id: string
   sessionID: string
@@ -80,6 +87,7 @@ export interface Change extends LineCounts {
   tool: string
   time: number
   timeSource: "completion" | "start"
+  interval?: ToolInterval
   path: string
   previousPath?: string
   kind: ChangeKind
@@ -135,6 +143,7 @@ export interface FileRead {
   toolCallID: string
   tool: string
   time: number
+  interval?: ToolInterval
   path: string
   state: "complete" | "prefix" | "segment"
   /** Known lines joined with `\n`; a trailing newline is never included. */

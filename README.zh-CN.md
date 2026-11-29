@@ -79,7 +79,7 @@ Diff 使用带资源预算的线性空间 Myers 算法。整文件完全不同�
 
 ### 开发诊断
 
-设置 `OPENCODE_CHANGE_HISTORY_DEBUG=1` 后，插件会输出不含文件内容的汇总和每条不完整/部分记录。每条记录包含稳定的原因码（如 `truncated_input`、`truncated_read`、`baseline_conflict`、`ambiguous_replace`、`partial_diff`、`diff_budget_exceeded`），以及基线类型、行数质量和 Diff 质量。日志不会输出文件源码。
+设置 `OPENCODE_CHANGE_HISTORY_DEBUG=1` 后，会输出重建汇总和不完整记录，附带 `baseline_conflict`、`concurrent_file_activity`、`diff_budget_exceeded` 等原因码。同步日志会标明根会话和受影响的会话 ID、发现或加载失败及重试次数、可能的事件序号跳跃、重连，以及资源上限导致的统计不完整。序号跳跃也可能来自 OpenCode 未公开的事件。日志不包含提示词、工具输出或文件内容。
 
 ## 变更统计规则
 
@@ -92,7 +92,13 @@ Diff 使用带资源预算的线性空间 Myers 算法。整文件完全不同�
 - `?` 表示至少有一条记录的行数未知，例如写入内容缺失，或删除操作的旧文件行数不可得。即使同时存在精确值或估算值，未知标记也会保留。
 - **No Changes** 表示已确认操作没有写入任何文本；空 `write` 显示为 **Empty file write**。同内容覆盖在操作写入量语义下仍然是一次完整写入。
 - **Partial** 表示缺少完整 Diff，但该记录的行数仍可能是精确的。从工具输入生成的预览会明确标记，不能用于确认变更。
-- 暂存撤销会隐藏受影响的历史，重做后恢复。提交撤销后，OpenCode 已删除的消息不再产生历史记录。分支显示 OpenCode 复制过来的历史。任务结果暴露子会话 ID 时，子代理的文件变更会归入父会话对应的 task 消息之下，并遵循子会话的目录、撤销边界和文件操作。
+- 暂存撤销会隐藏受影响的历史，重做后恢复。提交撤销后，OpenCode 已删除的消息不再产生历史记录。分支显示 OpenCode 复制过来的历史。
+
+## 子代理变更历史
+
+- **Changes** 侧边栏与 **Change history** 弹窗统一汇总所选会话及其所有后代，每个会话只计一次。插件通过 `session.list({ parentID })` 逐页发现后代，并接收 `session.created`，不用等工具返回。原生 `subagent` 和旧版 `task` 记录用来关联发起轮次，也可补充发现旧记录中的子会话。
+- 各会话分别维护消息游标、工作目录历史和撤销边界。实时事件只刷新受影响的会话；服务重连或手动刷新时会重新核对整棵树。子会话加载失败会重试，其他会话的已确认结果仍然可见。运行取消或失败前已确认成功的文件操作仍会计入。
+- 同一文件保留每个会话内的原始顺序。跨会话工具执行区间明确不重叠时，可以共享文件基线。区间重叠或顺序无法验证时，仍保留原生 Diff 和可独立确认的精确行数；需要猜测文件状态的 Diff 或行数不会生成。
 
 ## 已知限制
 
@@ -102,12 +108,15 @@ Diff 使用带资源预算的线性空间 Myers 算法。整文件完全不同�
 - 未被当前会话工具记录的编辑不可见。无法重建没有元数据的 Shell 变更，也无法重建工具报错前留下的文件变更。后续 `Read` 与重放链冲突时会报告 `baseline_conflict`。
 - 超大重写通常通过“完全不同”的快速路径获得精确结果。若部分重叠的重写耗尽 Diff 工作预算，行数会标记为 `~` 和原因 `diff_budget_exceeded`，不会冒充精确值。
 - 返回行数用满请求 `limit` 的 Read 按部分文件处理，因为文件可能还有后续内容，不会作为完整基线。
-- Code Mode 对记录数量和补丁大小有限制。超过四层嵌套的子代理会话不会被继续追踪；已删除或无法访问的子会话会被跳过。
+- Code Mode 对记录数量和补丁大小有限制。子会话没有固定嵌套层数上限；单个视图最多缓存 512 个会话和 100,000 条消息，每次分页扫描最多 512 页。已删除的子会话会移除；无法访问的会话和触及的扫描上限会记入诊断日志。
+- 父会话提交撤销时，OpenCode 可能保留子会话，但删除发起它的消息。插件看到撤销事件或仍缓存被删除的消息时，可以排除受影响的子会话操作。如果打开视图时关联消息已经被删除，剩余记录无法证明该子会话曾被撤销，它仍可能通过 `parentID` 出现在历史里。
 - 路径按词法归一化，无法事后解析未记录的工作目录、符号链接及跨环境别名。记录了来源和目标的移动归在目标路径下。
 
 ## 兼容版本
 
 本版本面向 **OpenCode CLI v2.4.2**（OpenCode V2、OpenTUI 0.9.9、Solid 1.9.17）。本次发布验证不覆盖其他 OpenCode 版本或平台。OpenCode V1 不能作为宿主，本包也不提供桌面端或网页端界面。
+
+子会话同步依据 v2.4.2 的[会话列表及游标实现](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/session.ts)、[原生子代理工具](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/tool/plugin/subagent.ts)和[会话事件结构](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/session-event.ts)，通过 `@opencode/client` 2.4.2 调用。
 
 ## 本地开发与测试
 
@@ -120,6 +129,13 @@ bun run check
 npm pack --dry-run
 archive=$(npm pack)
 node scripts/check-package.mjs "$archive"
+```
+
+若要用真实记录验证公开 API，请指定运行中的 v2.4.2 服务上一个已结束的父会话。测试会读取会话记录并监听原生事件，不修改会话：
+
+```sh
+OPENCODE_HISTORY_INTEGRATION_SESSION=ses_... OPENCODE_HISTORY_INTEGRATION_MIN_CHILDREN=10 \
+  bun test tests/session-history.integration.test.ts
 ```
 
 如需在单次启动中加载源码，从要打开的项目目录执行以下命令，并将示例路径替换为插件仓库的绝对路径：

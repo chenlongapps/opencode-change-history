@@ -9,6 +9,10 @@ export function diagnosticsEnabled() {
   return value === "1" || value === "true" || value === "debug"
 }
 
+export function reportSync(event: string, details: Record<string, string | number | boolean | undefined>) {
+  if (diagnosticsEnabled()) console.debug(`[change-history] ${event}`, details)
+}
+
 export function reportDiagnostics(history: History, sink: Pick<Console, "debug"> = console) {
   if (!diagnosticsEnabled() || !history.diagnostics) return
   const { records, reasons, reads, conflicts } = history.diagnostics

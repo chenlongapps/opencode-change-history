@@ -79,7 +79,7 @@ The plugin doesn't use Git, snapshots, the working tree, or the OpenCode databas
 
 ### Development diagnostics
 
-Set `OPENCODE_CHANGE_HISTORY_DEBUG=1` to log a content-free reconstruction summary and one line per incomplete or partial record. Each record includes a stable reason code such as `truncated_input`, `truncated_read`, `baseline_conflict`, `ambiguous_replace`, `partial_diff`, or `diff_budget_exceeded`, plus its baseline kind, count quality, and Diff quality. File contents are never logged.
+Set `OPENCODE_CHANGE_HISTORY_DEBUG=1` to log reconstruction summaries and incomplete records, including reason codes such as `baseline_conflict`, `concurrent_file_activity`, and `diff_budget_exceeded`. Synchronization logs include the root and affected session IDs, discovery or load failures and retry attempts, possible event sequence gaps, reconnects, and incomplete history due to resource limits. A sequence gap can also contain events that OpenCode does not publish. Logs omit prompts, tool output, and file contents.
 
 ## Counting rules
 
@@ -92,7 +92,13 @@ Set `OPENCODE_CHANGE_HISTORY_DEBUG=1` to log a content-free reconstruction summa
 - `?` means at least one record's counts are unknown, for example missing write content or a deletion whose old line count is unavailable. Unknown counts are shown even when other records have exact or estimated values.
 - **No Changes** means an operation was confirmed to write no text; an empty `write` is shown as **Empty file write**. A same-content overwrite is still a full write under operation-volume semantics.
 - **Partial** marks records lacking a complete Diff; those records can still have exact line counts. Previews synthesized from tool input are labeled and cannot confirm changes.
-- Staged undo hides the affected history until redo. Committed undo removes the history whose messages OpenCode deleted. Forks show the history OpenCode copied. Subagent file changes are included under the parent task message when the task result exposes the child session ID; the child session directory, revert boundary and file operations are respected.
+- Staged undo hides the affected history until redo. Committed undo removes the history whose messages OpenCode deleted. Forks show the history OpenCode copied.
+
+## Subagent history
+
+- **Changes** and **Change history** include the selected session and its descendants once each. Discovery follows all pages of `session.list({ parentID })`; `session.created` makes new children visible before their tool returns. Native `subagent` and older `task` records help attribute changes to the originating turn and find children on older records.
+- Each session has its own message cursor, working directory history, and undo boundary. Live events refresh the affected session; reconnect and manual refresh reconcile the tree. A failed child load retries without clearing the other sessions. Cancelled or failed runs still contribute successful file operations recorded before they stopped.
+- Same-file changes preserve each session's transcript order. Across sessions, non-overlapping tool execution intervals establish when a baseline can be shared. Where operations overlap or ordering cannot be verified, native Diffs and independently exact counts remain available; history omits any Diff or counts that would require guessing the file state.
 
 ## Known limitations
 
@@ -102,12 +108,15 @@ Set `OPENCODE_CHANGE_HISTORY_DEBUG=1` to log a content-free reconstruction summa
 - Edits made outside the session's recorded tools are invisible. Shell changes without metadata, and file changes a tool made before failing, cannot be reconstructed. A later `Read` that contradicts the replayed chain is reported as `baseline_conflict`.
 - Very large rewrites are usually exact through the disjoint fast path. If the Diff work budget is exhausted for a partially overlapping rewrite, counts are marked `~` with reason `diff_budget_exceeded`; they are never presented as exact.
 - Reads with a requested limit that is fully consumed are treated as partial because the file may continue. They are not used as complete baselines.
-- Code Mode limits how many changes it records and how large patches can be. Subagent sessions deeper than four nested task levels are not followed, and deleted or inaccessible child sessions are skipped.
+- Code Mode limits how many changes it records and how large patches can be. Subagent discovery has no fixed nesting depth; a view is bounded to 512 sessions, 100,000 cached messages, and 512 pages per scan. Deleted children are removed. Inaccessible sessions and any scan limits are reported in diagnostics.
+- OpenCode can keep child sessions after a parent commits an undo and removes its launch messages. When the plugin observes the undo or still has the removed messages cached, it can exclude the affected child work. On a fresh load, a child whose association was already erased can still appear through `parentID`, because the remaining transcript cannot establish that it was undone.
 - Paths are normalized lexically. Unrecorded working directories, symlinks, and aliases across environments cannot be resolved retroactively. Moves with both paths recorded appear under the destination.
 
 ## Compatibility
 
 This release targets **OpenCode CLI v2.4.2** (OpenCode V2, OpenTUI 0.9.9, Solid 1.9.17). Other OpenCode versions and platforms are not covered by the release verification. OpenCode V1 is not supported as a host. This package has no Desktop or web UI.
+
+Subagent synchronization follows the v2.4.2 [session list and cursor implementation](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/session.ts), [native subagent tool](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/tool/plugin/subagent.ts), and [event schemas](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/session-event.ts), as exposed by `@opencode/client` 2.4.2.
 
 ## Local development and testing
 
@@ -120,6 +129,13 @@ bun run check
 npm pack --dry-run
 archive=$(npm pack)
 node scripts/check-package.mjs "$archive"
+```
+
+To verify the public API integration on real records, point the test at a settled parent session on the running v2.4.2 service. This test reads session records and listens for native events without modifying them:
+
+```sh
+OPENCODE_HISTORY_INTEGRATION_SESSION=ses_... OPENCODE_HISTORY_INTEGRATION_MIN_CHILDREN=10 \
+  bun test tests/session-history.integration.test.ts
 ```
 
 To load the source for one launch, run this from the project you want to open. Substitute the absolute path to the plugin repository:

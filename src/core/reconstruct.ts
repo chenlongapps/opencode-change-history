@@ -14,6 +14,14 @@ export interface ReconstructEvent {
   type: "change" | "read"
   change?: Change
   read?: FileRead
+  /** A concurrent cross-session access prevents carrying a baseline through this event. */
+  isolated?: boolean
+}
+
+export function eventPaths(event: ReconstructEvent): string[] {
+  if (event.read) return [event.read.path]
+  const { path, previousPath } = event.change!
+  return previousPath && previousPath !== path ? [path, previousPath] : [path]
 }
 
 type CompleteState = {
@@ -769,6 +777,26 @@ export function reconstructEvents(events: readonly ReconstructEvent[], options?:
 
   // Forward pass.
   for (const event of ordered) {
+    if (event.isolated) {
+      for (const path of eventPaths(event)) {
+        states.delete(path)
+        active.delete(path)
+      }
+      if (event.read) {
+        if (event.read.reason !== "invalid_read") counters.reads++
+        continue
+      }
+      const change = event.change!
+      enrich(change, unknown, applyChange(change, unknown), new Map(), { baselineCounts: false, baselineDiff: false }, budget)
+      const orderNote = "Another session accessed this file without a verifiable order; no shared baseline was used."
+      change.note ??= orderNote
+      if (change.diffQuality === "missing" || change.diffQuality === "partial") {
+        change.reason ??= "concurrent_file_activity"
+        if (change.reason === "no_baseline") change.reason = "concurrent_file_activity"
+        if (change.reason === "concurrent_file_activity") change.reasonDetail = orderNote
+      }
+      continue
+    }
     if (event.type === "read") {
       const read = event.read!
       if (read.reason === "invalid_read") continue
@@ -822,6 +850,10 @@ export function reconstructEvents(events: readonly ReconstructEvent[], options?:
   const reverse = new Map<string, ContentState>()
   for (let index = ordered.length - 1; index >= 0; index--) {
     const event = ordered[index]
+    if (event.isolated) {
+      for (const path of eventPaths(event)) reverse.delete(path)
+      continue
+    }
     if (event.type === "read") {
       const read = event.read!
       if (read.reason === "invalid_read") continue

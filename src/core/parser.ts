@@ -1,7 +1,7 @@
 import { prefixedLines, snippet, unifiedCounts, parseHunks } from "./diff"
 import { patchOperations } from "./patch-input"
 import { parseFileRead } from "./read"
-import type { Change, ChangeKind, FileRead, PatchOperation } from "./types"
+import type { Change, ChangeKind, FileRead, PatchOperation, ToolInterval } from "./types"
 
 interface Tool {
   readonly type: "tool"
@@ -19,7 +19,7 @@ interface Tool {
       }
 }
 
-export type Message =
+export type Message = { readonly time?: { readonly created: number } } & (
   | { readonly type: "assistant"; readonly id: string; readonly content: readonly (Tool | { readonly type: "text" | "reasoning" })[] }
   | {
       readonly type: "location-switched"
@@ -28,6 +28,7 @@ export type Message =
       readonly previous?: { readonly location: { readonly directory: string } } | null
     }
   | { readonly type: "user" | "synthetic" | "idle" | "system" | "agent-switched" | "model-switched" | "skill" | "shell" | "compaction"; readonly id: string }
+)
 
 type Detail = Omit<Change, "id" | "sessionID" | "messageID" | "toolCallID" | "tool" | "time" | "timeSource"> & {
   ordinal?: number
@@ -37,19 +38,26 @@ export type ParsedEvent =
   | { readonly type: "change"; readonly change: Change }
   | { readonly type: "read"; readonly read: FileRead }
 
+export interface ChildInvocation {
+  toolID: string
+  start: number
+  childID?: string
+  confirmed: boolean
+  resumed: boolean
+  legacy: boolean
+}
+
 export interface ParsedMessage {
   id: string
   type: Message["type"]
+  created?: number
   changes: Change[]
   reads: FileRead[]
   events: ParsedEvent[]
   directory?: string
   previousDirectory?: string
   nextCwd?: string | null
-  /** Child sessions spawned by completed or failed task tools in this message. */
-  childSessions?: string[]
-  /** Set by the session loader for messages that belong to a subagent session. */
-  childDirectory?: string
+  childInvocations?: ChildInvocation[]
 }
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
@@ -292,7 +300,9 @@ function toolDetails(tool: Tool & { state: Extract<Tool["state"], { status: "com
 }
 
 export function parseMessage(sessionID: string, message: Message): ParsedMessage {
-  const parsed: ParsedMessage = { id: message.id, type: message.type, changes: [], reads: [], events: [] }
+  const parsed: ParsedMessage = {
+    id: message.id, type: message.type, created: message.time?.created, changes: [], reads: [], events: [],
+  }
   if (message.type === "location-switched") {
     parsed.directory = message.location.directory
     parsed.previousDirectory = message.previous?.location.directory
@@ -303,7 +313,7 @@ export function parseMessage(sessionID: string, message: Message): ParsedMessage
   let cwdTime = -Infinity
   for (const tool of tools.values()) {
     const state = tool.state
-    if (tool.name === "task") {
+    if ((tool.name === "task" || tool.name === "subagent") && tool.executed !== true) {
       const raw = tool.state as unknown as {
         readonly input?: Readonly<Record<string, unknown>>
         readonly metadata?: Readonly<Record<string, unknown>> | null
@@ -311,15 +321,22 @@ export function parseMessage(sessionID: string, message: Message): ParsedMessage
       }
       const metadata = object(raw.metadata)
       const text = raw.content?.find((item) => item.type === "text")?.text
-      const child = pathString(metadata?.sessionId) ?? pathString(raw.input?.task_id) ??
-        (text === undefined ? undefined : /<task id="([^"]+)"/.exec(text)?.[1])
-      if (child) {
-        parsed.childSessions ??= []
-        if (!parsed.childSessions.includes(child)) parsed.childSessions.push(child)
-      }
+      const legacy = tool.name === "task"
+      const confirmed = pathString(metadata?.sessionID) ?? pathString(metadata?.sessionId) ??
+        (text === undefined ? undefined : legacy
+          ? /<task id="([^"]+)"/.exec(text)?.[1]
+          : /^The subagent is working in the background \(sessionID: ([^)]+)\)\./.exec(text)?.[1])
+      const requested = pathString(raw.input?.[legacy ? "task_id" : "sessionID"])
+      parsed.childInvocations ??= []
+      parsed.childInvocations.push({
+        toolID: tool.id, start: tool.time.ran ?? tool.time.created,
+        childID: confirmed ?? (state.status === "error" ? undefined : requested),
+        confirmed: confirmed !== undefined, resumed: requested !== undefined, legacy,
+      })
     }
     if (state.status !== "completed") continue
     const time = tool.time.completed ?? tool.time.ran ?? tool.time.created
+    const interval: ToolInterval = { start: tool.time.ran ?? tool.time.created, end: tool.time.completed }
     if (tool.name === "cd" && tool.executed !== true && time >= cwdTime) {
       const text = state.content.find((part) => part.type === "text")?.text
       const cwd = /^Working directory set to (.+) from the next step\./.exec(text ?? "")?.[1]
@@ -335,6 +352,7 @@ export function parseMessage(sessionID: string, message: Message): ParsedMessage
         read.messageID = message.id
         read.toolCallID = tool.id
         read.time = time
+        read.interval = interval
         parsed.reads.push(read)
         parsed.events.push({ type: "read", read })
       }
@@ -352,6 +370,7 @@ export function parseMessage(sessionID: string, message: Message): ParsedMessage
         tool: tool.name,
         time,
         timeSource: tool.time.completed !== undefined ? "completion" : "start",
+        interval,
       }
       parsed.changes.push(change)
       parsed.events.push({ type: "change", change })

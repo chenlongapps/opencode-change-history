@@ -34,6 +34,7 @@
     "src/core/paths.ts",
     "src/core/read.ts",
     "src/core/reconstruct.ts",
+    "src/core/session-tree.ts",
     "src/core/types.ts",
     "src/ui/changes-sidebar.tsx",
     "src/ui/changes.tsx",
