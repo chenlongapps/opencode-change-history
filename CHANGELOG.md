@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.1] - 2026-11-29
+## [0.1.2] - 2026-11-29
 
 ### Added
 
@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Empty-file creation, deletion, moves, CRLF, missing final newlines and repeated text are handled explicitly.
 - A Read that contradicts an unverifiable chain downgrades affected records with `baseline_conflict` instead of keeping false precision.
 - Very large disjoint rewrites no longer fail because of the former fixed edit-distance limit.
+- The release workflow passes the verified archive to npm as a local file.
 
 ### Known limitations
 
@@ -71,6 +72,6 @@ Initial public release for OpenCode CLI v2.4.2.
 - Some writes have no recorded diff. Creation estimates are shown separately from confirmed counts.
 - OpenCode V1 cannot load the plugin, and the package provides no Desktop or web UI.
 
-[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.1.1...HEAD
-[0.1.1]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.1
+[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.2
 [0.1.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.0

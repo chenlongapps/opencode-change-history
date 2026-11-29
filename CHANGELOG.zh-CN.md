@@ -9,7 +9,7 @@
 
 ## [Unreleased]
 
-## [0.1.1] - 2026-11-29
+## [0.1.2] - 2026-11-29
 
 ### 新增
 
@@ -43,6 +43,7 @@
 - 明确处理空文件创建、删除、移动、CRLF、缺少末尾换行和重复文本。
 - Read 与无法验证的重放链冲突时，受影响记录降级为 `baseline_conflict`，不再保留虚假精确值。
 - 超大且完全不同的重写不再因旧的固定编辑距离上限而失败。
+- 发布工作流将已校验的归档作为本地文件交给 npm。
 
 ### 已知限制
 
@@ -71,6 +72,6 @@
 - 部分写入没有记录 Diff，创建估算与确认行数分开显示。
 - OpenCode V1 无法加载本插件，本包不提供桌面端或网页端界面。
 
-[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.1.1...HEAD
-[0.1.1]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.1
+[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.2
 [0.1.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.0

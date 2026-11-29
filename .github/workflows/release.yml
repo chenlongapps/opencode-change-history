@@ -53,7 +53,7 @@ jobs:
           if [[ "${version%%+*}" == *-* ]]; then
             dist_tag=next
           fi
-          npm publish "packages/opencode-change-history-$version.tgz" --tag "$dist_tag"
+          npm publish "./packages/opencode-change-history-$version.tgz" --tag "$dist_tag"
 
   github-release:
     needs: publish
