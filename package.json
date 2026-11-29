@@ -1,6 +1,6 @@
 {
   "name": "opencode-change-history",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Browse recorded file changes and diffs for the current OpenCode terminal session.",
   "type": "module",
   "author": "Chenlong (https://github.com/chenlongapps)",
