@@ -208,6 +208,76 @@ test("switching sessions aborts older reads and reopening a history loads it afr
   }
 })
 
+test("includes file changes from subagent sessions and hides them under parent undo", async () => {
+  const child = "ses_child"
+  const task = completed("task", "task", { description: "explore", prompt: "read only" },
+    `<task id="${child}" state="completed">\n<task_result>done</task_result>\n</task>`,
+    { sessionId: child, truncated: false })
+  const transcripts: Record<string, SessionMessageInfo[]> = {
+    [ses]: [user("msg_user"), assistant("msg_task", task)],
+    [child]: [assistant("msg_child", edit("child_edit", "a.ts"))],
+  }
+  const calls = { sessions: 0 }
+  const client: HistoryClient = {
+    message: {
+      async list({ sessionID, cursor, limit, order }) {
+        const messages = transcripts[sessionID] ?? []
+        if (cursor) expect(order).toBeUndefined()
+        const [direction, anchor] = cursor?.split(":") ?? []
+        const at = messages.findIndex((item) => item.id === anchor)
+        const size = Math.min(limit ?? 50, 25)
+        const data = !cursor
+          ? messages.slice(-size).reverse()
+          : at < 0
+            ? []
+            : direction === "next"
+              ? messages.slice(Math.max(0, at - size), at).reverse()
+              : messages.slice(at + 1, at + 1 + size).reverse()
+        return {
+          data,
+          cursor: data.length ? { previous: `previous:${data[0].id}`, next: `next:${data.at(-1)!.id}` } : {},
+        }
+      },
+    },
+    session: {
+      async get({ sessionID }) {
+        calls.sessions++
+        return sessionInfo(sessionID)
+      },
+      message: {
+        async get({ messageID }) {
+          const found = transcripts[ses].find((item) => item.id === messageID)
+          if (!found) throw new Error("Message not present")
+          return found
+        },
+      },
+    },
+  }
+  const feed = events()
+  const states = publications()
+  const history = openSessionHistory(ses, client, feed.listen, states.publish)
+  const base = { created: time, durable: { aggregateID: ses, seq: 250, version: 1 as const } }
+  try {
+    const ready = await states.ready()
+    expect(ready.history.operations).toBe(1)
+    expect(ready.history.files[0].path).toBe(`/${child}/a.ts`)
+    expect(ready.history.files[0].changes[0].turn).toBe(1)
+
+    feed.emit({ ...base, id: "evt_stage", type: "session.revert.staged", data: { sessionID: ses, revert: { messageID: "msg_task" } } })
+    expect((await states.ready((state) => state.history.staged)).history.operations).toBe(0)
+    feed.emit({ ...base, id: "evt_clear", type: "session.revert.cleared", data: { sessionID: ses } })
+    expect((await states.ready((state) => !state.history.staged)).history.operations).toBe(1)
+
+    transcripts[child].push(assistant("msg_child_2", edit("child_edit_2", "b.ts")))
+    feed.emit(success("msg_child_2", "child_edit_2", child))
+    const live = await states.ready((state) => state.history.operations === 2)
+    expect(live.history.files.map((file) => file.path)).toContain(`/${child}/b.ts`)
+    expect(live.history.files.every((file) => file.changes.every((change) => change.turn === 1))).toBe(true)
+  } finally {
+    history.dispose()
+  }
+})
+
 test("staged undo hides the transcript suffix, redo reveals it, and committed undo reloads native history", async () => {
   const transcript: SessionMessageInfo[] = [
     user("msg_first"), assistant("msg_edited", edit()),
@@ -269,12 +339,12 @@ test("incremental write updates rebuild the baseline and survive a full refresh"
     feed.emit(success("msg_overwrite", "overwrite"))
     const incremental = await states.ready((state) => state.history.operations === 2)
     expect(incremental.history.files[0].changes[1]).toMatchObject({
-      diffQuality: "reconstructed", additions: 1, deletions: 1,
+      diffQuality: "full", additions: 2, deletions: 0, countsQuality: "derived",
     })
     feed.emit({ type: "server.connected", id: "evt_connect", data: {} })
     const refreshed = await states.ready((state) => state.history.operations === 2 && fixture.calls.sessions === 2)
     expect(refreshed.history.files[0].changes[1]).toMatchObject({
-      diffQuality: "reconstructed", additions: 1, deletions: 1,
+      diffQuality: "full", additions: 2, deletions: 0, countsQuality: "derived",
     })
   } finally {
     history.dispose()

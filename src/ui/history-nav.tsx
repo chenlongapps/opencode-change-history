@@ -16,13 +16,16 @@ function recordMetadata(change: RecordedChange) {
   const turn = `T${change.turn ?? "?"}`
   const started = change.timeSource === "start"
   const kind = kinds[change.kind]
-  const unknown = Number(change.additions === undefined) + Number(change.deletions === undefined)
-  const estimated = change.estimatedAdditions !== undefined
+  const unknown = Number(change.additions === undefined && change.estimatedAdditions === undefined) +
+    Number(change.deletions === undefined && change.estimatedDeletions === undefined)
+  const estimated = change.estimatedAdditions !== undefined || change.estimatedDeletions !== undefined
   const counts = estimated
-    ? (unknown > 1 ? "Estimated additions · Some counts unknown" : "Estimated additions")
+    ? (unknown > 0 ? "Estimated · Some counts unknown" : "Estimated counts")
     : unknown === 2 ? "Counts unknown" : unknown ? "Some counts unknown" : ""
   let diff = ""
-  if (change.noChanges) diff = change.diffQuality === "reconstructed" ? "Reconstructed · No Changes" : "No Changes"
+  if (change.noChanges) diff = change.diffQuality === "full" ? "Empty file write"
+    : change.diffQuality === "reconstructed" ? "Reconstructed · No Changes" : "No Changes"
+  else if (change.diffQuality === "full") diff = change.kind === "added" ? "New file" : "Full write"
   else if (change.diffQuality === "partial") diff = "Partial preview"
   else if (change.diffQuality === "missing") diff = change.diff ? "Incomplete Diff" : "No Diff"
   else if (change.diffQuality === "reconstructed") diff = "Reconstructed"
@@ -34,22 +37,25 @@ function recordMetadata(change: RecordedChange) {
       `${started ? "~" : ""}${time} ${turn}`, `${minutes} ${turn}`, minutes, turn,
     ],
     status: [kind, diff, counts].filter(Boolean).join(" · "),
-    shortStatus: [change.incomplete ? "Partial" : kind || diff,
+    shortStatus: [change.incomplete ? "Partial"
+      : change.diffQuality === "full" ? (change.noChanges ? "Empty write" : change.kind === "added" ? "New file" : "Full write")
+        : kind || diff,
       unknown ? (estimated ? "Estimated" : "Unknown") : ""].filter(Boolean).join(" · "),
   }
 }
 
 function editStats(change: RecordedChange) {
-  const reconstructed = change.diffQuality === "reconstructed"
+  const reconstructed = change.countsQuality === "reconstructed"
   return {
     operations: 1,
     additions: reconstructed ? 0 : change.additions ?? 0,
     deletions: reconstructed ? 0 : change.deletions ?? 0,
     estimatedAdditions: change.estimatedAdditions ?? 0,
+    estimatedDeletions: change.estimatedDeletions ?? 0,
     reconstructedAdditions: reconstructed ? change.additions ?? 0 : 0,
     reconstructedDeletions: reconstructed ? change.deletions ?? 0 : 0,
-    unknownAdditions: Number(change.additions === undefined),
-    unknownDeletions: Number(change.deletions === undefined),
+    unknownAdditions: Number(change.additions === undefined && change.estimatedAdditions === undefined),
+    unknownDeletions: Number(change.deletions === undefined && change.estimatedDeletions === undefined),
   }
 }
 

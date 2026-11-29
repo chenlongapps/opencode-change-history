@@ -26,8 +26,8 @@ const theme = {
 function file(path: string, counts: Partial<FileHistory> = {}): FileHistory {
   return {
     path, changes: [], lastModified: 0, operations: 1, additions: 0, deletions: 0, estimatedAdditions: 0,
-    reconstructedAdditions: 0, reconstructedDeletions: 0, reconstructed: 0,
-    unknownAdditions: 0, unknownDeletions: 0, incomplete: 0, ...counts,
+    estimatedDeletions: 0, reconstructedAdditions: 0, reconstructedDeletions: 0, reconstructed: 0,
+    unknownAdditions: 0, unknownDeletions: 0, incomplete: 0, partialDiffs: 0, reasons: {}, ...counts,
   }
 }
 
@@ -202,7 +202,7 @@ test("ratio fills the measured width using known lines and the theme's colors", 
   ui.setState(ready([file("/work/a.ts", { estimatedAdditions: 8, unknownAdditions: 1 })]))
   await ui.flush()
   expect(segments()).toEqual([[20, added]])
-  expect(ui.rows()[1]).toMatch(/^\+~8\s+1 edit$/)
+  expect(ui.rows()[1]).toMatch(/^\+~8\?\s+1 edit$/)
   ui.setState(ready([file("/work/a.ts", { additions: 8, deletions: 2, unknownAdditions: 1, operations: 2 })]))
   await ui.flush()
   expect(segments()).toEqual([[16, added], [4, removed]])

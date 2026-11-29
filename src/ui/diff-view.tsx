@@ -113,9 +113,14 @@ export function DiffView(props: PaneProps & {
       <Show when={props.change.diffQuality === "reconstructed" && hasHunks(props.change)}>
         {notice(() => "Reconstructed from recorded session content · not a native Diff.")}
       </Show>
+      <Show when={props.change.diffQuality === "full" && hasHunks(props.change)}>
+        {notice(() => props.change.kind === "added"
+          ? "New file · complete written content."
+          : "Full file write · complete written content, not a comparison with the previous file.")}
+      </Show>
       <Switch>
         <Match when={props.change.noChanges}>
-          {notice(() => "No Changes")}
+          {notice(() => props.change.diffQuality === "full" ? "Empty file write" : "No Changes")}
         </Match>
         <Match when={hasHunks(props.change) && props.change.diff}>
           {(patch) => <Patch text={patch()} />}
@@ -125,6 +130,9 @@ export function DiffView(props: PaneProps & {
         </Match>
         <Match when={props.change.diffQuality === "reconstructed"}>
           {notice(() => "The reconstructed Diff has no textual hunks.")}
+        </Match>
+        <Match when={props.change.diffQuality === "full"}>
+          {notice(() => "The full-write record has no textual content.")}
         </Match>
         <Match when={props.change.fragments?.length}>
           {notice(() => "Preview from tool input · positions and changes are unverified.")}

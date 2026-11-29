@@ -160,16 +160,16 @@ test("renders submitted-write estimates as approximate counts and status", async
   const status = ui.rows().join("\n")
   expect(status).toContain("Created")
   expect(status).toContain("Partial preview")
-  expect(status).toContain("Estimated additions")
-  expect(status).not.toContain("Some counts unknown")
+  expect(status).toContain("Estimated counts")
 })
 
 test("marks reconstructed edits and confirmed no-change writes in the history status", async () => {
   await using ui = await history([
-    change(1, { diffQuality: "reconstructed", source: "reconstructed", additions: 2, deletions: 1, incomplete: false }),
-    change(2, { diffQuality: "reconstructed", source: "reconstructed", additions: 0, deletions: 0, noChanges: true, incomplete: false }),
+    change(1, { diffQuality: "reconstructed", countsQuality: "reconstructed", source: "reconstructed", additions: 2, deletions: 1, incomplete: false }),
+    change(2, { diffQuality: "reconstructed", countsQuality: "reconstructed", source: "reconstructed", additions: 0, deletions: 0, noChanges: true, incomplete: false }),
   ], 100)
-  expect(ui.rows()[1]).toContain("+~2 -~1")
+  expect(ui.rows()[1]).toContain("+2 -1")
+  expect(ui.rows()[1]).not.toContain("~")
   const x = ui.rows()[2].indexOf("─")
   await ui.mockMouse.click(x, 0)
   await ui.flush()
@@ -177,6 +177,24 @@ test("marks reconstructed edits and confirmed no-change writes in the history st
   await ui.press("right")
   expect(ui.rows().join("\n")).toContain("Reconstructed · No Changes")
   expect(ui.rows().join("\n")).not.toContain("No Diff")
+})
+
+test("shows full writes as exact written volume without approximate markers", async () => {
+  await using ui = await history([
+    change(1, {
+      tool: "write", kind: "modified", additions: 78, deletions: 0,
+      countsQuality: "derived", diffQuality: "full",
+      diff: "--- a.tsx\n+++ a.tsx\n@@ -0,0 +1,1 @@\n+line\n",
+    }),
+  ], 100)
+  expect(ui.rows()[1]).toContain("+78")
+  expect(ui.rows()[1]).not.toContain("~")
+  const x = ui.rows()[2].indexOf("─")
+  await ui.mockMouse.click(x, 0)
+  await ui.flush()
+  const status = ui.rows().join("\n")
+  expect(status).toContain("Full write")
+  expect(status).not.toContain("Counts unknown")
 })
 
 test("preserves unknown counts and marks any abbreviated value as approximate", async () => {

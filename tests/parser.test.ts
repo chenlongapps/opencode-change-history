@@ -39,7 +39,7 @@ test("ignore failure, interrupted, running and shell calls without structured fi
   expect(parsed.changes).toEqual([])
 })
 
-test("missing V2 write diffs keep recorded counts unknown and estimate a confirmed creation from input", () => {
+test("missing V2 write diffs keep counts out of the parser and preserve complete submitted content", () => {
   const input = { path: "hello.ts", content: "const answer = 42\n" }
   const found = parseMessage("ses_one", assistant(
     "msg_write",
@@ -48,20 +48,22 @@ test("missing V2 write diffs keep recorded counts unknown and estimate a confirm
     completed("edit", "edit", { path: "hello.ts", oldString: "42", newString: "43", replaceAll: true }, "Edited hello.ts (5 replacements)"),
   )).changes
   expect(found[0]).toMatchObject({
-    path: "hello.ts", kind: "added", source: "result", deletions: 0, diffQuality: "partial", estimatedAdditions: 1,
+    path: "hello.ts", kind: "added", source: "result", diffQuality: "partial",
+    writtenText: "const answer = 42\n", writtenComplete: true, submittedComplete: true,
   })
   expect(found[0].fragments?.[0]).toContain("+const answer = 42")
   expect(found[0].additions).toBeUndefined()
+  expect(found[0].estimatedAdditions).toBeUndefined()
   expect(found[1]).toMatchObject({ kind: "modified", diffQuality: "missing" })
   expect(found[1].additions).toBeUndefined()
   expect(found[1].estimatedAdditions).toBeUndefined()
-  expect(found[2]).toMatchObject({ source: "input", diffQuality: "partial" })
-  expect(found[2].fragments?.[0]).toContain("-42\n+43")
+  expect(found[2]).toMatchObject({ source: "input", diffQuality: "missing" })
+  expect(found[2].editInput).toMatchObject({ oldText: "42", newText: "43", replaceAll: true, replacements: 5 })
   expect(found[2].additions).toBeUndefined()
   expect(found[2].estimatedAdditions).toBeUndefined()
 })
 
-test("estimate only confirmed write creations from the submitted content", () => {
+test("record submitted write content without turning it into a parser estimate", () => {
   const changes = parseMessage("ses_one", assistant(
     "msg_estimate",
     completed("crlf", "write", { path: "crlf.ts", content: "one\r\n\r\ntwo\r\n" }, "Created file successfully: crlf.ts"),
@@ -74,17 +76,15 @@ test("estimate only confirmed write creations from the submitted content", () =>
       "Created file successfully: recorded.ts",
       { diff: "--- recorded.ts\n+++ recorded.ts\n@@ -0,0 +1,1 @@\n+one\n" }),
   )).changes
-  expect(changes.map(({ path, estimatedAdditions }) => [path, estimatedAdditions])).toEqual([
-    ["crlf.ts", 3],
-    ["empty.ts", undefined],
-    ["old.ts", undefined],
-    ["big.ts", undefined],
-    ["exists.ts", 2],
-    ["recorded.ts", undefined],
+  expect(changes.map(({ path, writtenComplete, submittedComplete }) => [path, writtenComplete, submittedComplete])).toEqual([
+    ["crlf.ts", true, true],
+    ["empty.ts", true, true],
+    ["old.ts", true, true],
+    ["big.ts", false, false],
+    ["exists.ts", true, true],
+    ["recorded.ts", true, true],
   ])
-  expect(changes[0].fragments?.[0]).toContain("+one\n+\n+two")
-  expect(changes[0].additions).toBeUndefined()
-  expect(changes[4].additions).toBeUndefined()
+  expect(changes.slice(0, 5).every((change) => change.additions === undefined && change.estimatedAdditions === undefined)).toBe(true)
   expect(changes[5]).toMatchObject({ additions: 1, deletions: 0, diffQuality: "recorded" })
 })
 
@@ -105,21 +105,23 @@ test("multi-file patches preserve file operation order and identify moves", () =
     ["new.ts", "added"], ["gone.ts", "deleted"], ["src/moved.ts", "moved"],
   ])
   expect(changes[2].previousPath).toBe("src/old.ts")
+  expect(changes[0].patchOperation?.addedContent).toBe("one\n")
   const fallback = parseMessage("ses_one", assistant("msg_patch", completed("p", "patch", { patchText }, "OK"))).changes
   expect(fallback.map((entry) => entry.diffQuality)).toEqual(["partial", "missing", "partial"])
   expect(fallback.every((entry) => entry.additions === undefined && entry.deletions === undefined)).toBe(true)
 })
 
-test("a V2 patch can return multiple operations on one path with later formatted content", () => {
+test("a V2 patch keeps per-operation counts when one path is updated repeatedly", () => {
   const patchText = "*** Begin Patch\n*** Update File: one.ts\n@@\n-a\n+b\n*** Update File: one.ts\n@@\n-b\n+c\n*** End Patch"
   const one = changed("one.ts")
   const tool = completed("p", "patch", { patchText }, "Success. Updated the following files:\nM one.ts\nM one.ts", { files: [one, one] })
   const changes = parseMessage("ses_one", assistant("msg_patch", tool)).changes
   expect(changes).toHaveLength(2)
   expect(changes[0].id).not.toBe(changes[1].id)
-  expect(changes[0].additions).toBeUndefined()
-  expect(changes[0].diff).toBe(one.patch)
+  expect(changes[0].additions).toBe(1)
   expect(changes[1].additions).toBe(1)
+  expect(changes[0].patchOperation).toBeDefined()
+  expect(changes[1].patchOperation).toBeDefined()
 })
 
 test("read migrated V1 edit/apply_patch metadata from the V2 completed projection", () => {
@@ -133,7 +135,7 @@ test("read migrated V1 edit/apply_patch metadata from the V2 completed projectio
   })
   const changes = parseMessage("ses_one", assistant("msg_migrated", migratedEdit, migratedPatch)).changes
   expect(changes[0]).toMatchObject({ path: "/work/a.ts", diff: patch, additions, deletions })
-  expect(changes[1]).toMatchObject({ path: "/work/b.ts", kind: "moved", previousPath: "/work/a.ts", diff: patch })
+  expect(changes[1]).toMatchObject({ path: "/work/b.ts", kind: "moved", previousPath: "/work/a.ts", diff: patch, additions, deletions })
 })
 
 test("retain structured execute edits even when their counts or patch exceeded the collector budget", () => {

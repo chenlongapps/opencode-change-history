@@ -1,4 +1,5 @@
 import type { OpenCodeClient, OpenCodeEvent } from "@opencode/client"
+import { reportDiagnostics } from "./core/diagnostics"
 import { aggregate } from "./core/history"
 import { parseMessage, type ParsedMessage } from "./core/parser"
 import type { History } from "./core/types"
@@ -18,6 +19,7 @@ export type HistoryClient = {
 type Listen = (listener: (event: { details: OpenCodeEvent }) => void) => () => void
 
 const limit = 100
+const maxChildDepth = 4
 
 export function openSessionHistory(
   sessionID: string,
@@ -28,6 +30,8 @@ export function openSessionHistory(
   const abort = new AbortController()
   const options = { signal: abort.signal }
   const messages = new Map<string, ParsedMessage>()
+  const children = new Map<string, ParsedMessage[]>()
+  const childLoaded = new Set<string>()
   const dirty = new Set<string>()
   let newest: string | undefined
   let directory: string
@@ -35,6 +39,7 @@ export function openSessionHistory(
   let boundaryUpdate: { value: string | undefined } | undefined
   let reload = true
   let append = false
+  let childDirty = false
   let running = false
   let failed = false
 
@@ -42,6 +47,69 @@ export function openSessionHistory(
   // The reverse-direction cursor subsequently fetches only newly delivered messages.
   const list = (cursor?: string) =>
     client.message.list(cursor === undefined ? { sessionID, limit, order: "desc" } : { sessionID, limit, cursor }, options)
+
+  async function listSession(id: string) {
+    const session = await client.session.get({ sessionID: id }, options)
+    const first = await client.message.list({ sessionID: id, limit, order: "desc" }, options)
+    const entries = first.data.map((message) => parseMessage(id, message))
+    let cursor = first.cursor.next
+    while (cursor && !abort.signal.aborted && !reload) {
+      const page = await client.message.list({ sessionID: id, limit, cursor }, options)
+      if (!page.data.length) break
+      cursor = page.cursor.next
+      for (const message of page.data) entries.push(parseMessage(id, message))
+    }
+    return { session, entries: entries.reverse(), first }
+  }
+
+  async function loadChildren(roots: readonly ParsedMessage[]) {
+    const queue = roots.flatMap((message) => message.childSessions ?? []).map((id) => ({ id, depth: 1 }))
+    const attempted = new Set<string>()
+    while (queue.length && !abort.signal.aborted && !reload) {
+      const { id, depth } = queue.shift()!
+      if (attempted.has(id) || childLoaded.has(id)) continue
+      attempted.add(id)
+      try {
+        const { session, entries } = await listSession(id)
+        if (abort.signal.aborted || reload) return
+        const stop = session.revert?.messageID
+        const end = stop === undefined ? -1 : entries.findIndex((message) => message.id === stop)
+        const active = end >= 0 ? entries.slice(0, end) : entries
+        let childDirectory = session.location.directory
+        const parsed = active.map((message) => {
+          if (message.directory) childDirectory = message.directory
+          const current = childDirectory
+          if (message.nextCwd !== undefined) childDirectory = message.nextCwd ?? session.location.directory
+          return { ...message, childDirectory: current }
+        })
+        children.set(id, parsed)
+        childLoaded.add(id)
+        if (depth < maxChildDepth) {
+          for (const message of parsed) {
+            for (const nested of message.childSessions ?? []) queue.push({ id: nested, depth: depth + 1 })
+          }
+        }
+      } catch {
+        // A deleted or inaccessible child session must not break the parent view.
+        childLoaded.add(id)
+      }
+    }
+  }
+
+  function combined(): ParsedMessage[] {
+    const output: ParsedMessage[] = []
+    const seen = new Set<string>()
+    const visit = (message: ParsedMessage) => {
+      if (seen.has(message.id)) return
+      seen.add(message.id)
+      output.push(message)
+      for (const id of message.childSessions ?? []) {
+        for (const child of children.get(id) ?? []) visit(child)
+      }
+    }
+    for (const message of messages.values()) visit(message)
+    return output
+  }
 
   async function load() {
     const session = await client.session.get({ sessionID }, options)
@@ -61,6 +129,9 @@ export function openSessionHistory(
     boundary = session.revert?.messageID
     messages.clear()
     for (const entry of entries.reverse()) messages.set(entry.id, entry)
+    children.clear()
+    childLoaded.clear()
+    await loadChildren([...messages.values()])
   }
 
   async function update(ids: readonly string[], readTail: boolean) {
@@ -90,12 +161,14 @@ export function openSessionHistory(
     if (running || abort.signal.aborted) return
     running = true
     try {
-      while (!abort.signal.aborted && (reload || append || dirty.size || boundaryUpdate)) {
+      while (!abort.signal.aborted && (reload || append || dirty.size || boundaryUpdate || childDirty)) {
         const refresh = reload
         const readTail = append
         const ids = [...dirty]
+        const refreshChildren = childDirty
         reload = false
         append = false
+        childDirty = false
         dirty.clear()
         if (refresh || (readTail && !newest)) {
           publish({ status: "loading" })
@@ -108,8 +181,16 @@ export function openSessionHistory(
           boundary = boundaryUpdate.value
           boundaryUpdate = undefined
         }
+        if (refreshChildren) {
+          children.clear()
+          childLoaded.clear()
+        }
+        await loadChildren([...messages.values()])
+        if (reload || abort.signal.aborted) continue
         failed = false
-        publish({ status: "ready", directory, history: aggregate([...messages.values()], directory, boundary) })
+        const history = aggregate(combined(), directory, boundary)
+        reportDiagnostics(history)
+        publish({ status: "ready", directory, history })
       }
     } catch {
       if (!abort.signal.aborted) {
@@ -133,11 +214,26 @@ export function openSessionHistory(
 
   const unsubscribe = listen(({ details: event }) => {
     if (event.type === "server.connected") return refresh()
-    if (!("sessionID" in event.data) || event.data.sessionID !== sessionID) return
+    if (!("sessionID" in event.data)) return
+    const eventSession = event.data.sessionID
+    if (eventSession !== sessionID) {
+      if (childLoaded.has(eventSession)) {
+        if (event.type === "session.deleted") {
+          children.delete(eventSession)
+          childLoaded.delete(eventSession)
+        } else {
+          childDirty = true
+        }
+        schedule()
+      }
+      return
+    }
     switch (event.type) {
       case "session.deleted":
         abort.abort()
         messages.clear()
+        children.clear()
+        childLoaded.clear()
         unsubscribe()
         publish({ status: "error", message: "This session has been deleted." })
         return
@@ -175,6 +271,8 @@ export function openSessionHistory(
       abort.abort()
       unsubscribe()
       messages.clear()
+      children.clear()
+      childLoaded.clear()
     },
   }
 }

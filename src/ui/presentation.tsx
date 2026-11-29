@@ -9,8 +9,8 @@ export type Context = Plugin.Context
 export type HistoryProps = { context: Context; state: HistoryState }
 export type PaneProps = { context: Context; focused: boolean; focus: () => void }
 type CountsProps = Pick<Statistics,
-  "additions" | "deletions" | "estimatedAdditions" | "reconstructedAdditions" | "reconstructedDeletions" |
-  "unknownAdditions" | "unknownDeletions">
+  "additions" | "deletions" | "estimatedAdditions" | "estimatedDeletions" | "reconstructedAdditions" |
+  "reconstructedDeletions" | "unknownAdditions" | "unknownDeletions">
 type CountFormat = { hideZero?: boolean; showUnknown?: boolean; width?: number }
 export type CountColumns = { added: number; removed: number }
 
@@ -19,7 +19,8 @@ export const inline = (text: string) => visible(text).replace(/[\r\n\t]/g, " ")
 export const pathLabel = (path: string, directory: string) => inline(relativeLabel(path, directory))
 export const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`
 export const hasHunks = (change: RecordedChange) =>
-  (change.diffQuality === "recorded" || change.diffQuality === "reconstructed") && /^@@ /m.test(change.diff ?? "")
+  (change.diffQuality === "recorded" || change.diffQuality === "reconstructed" || change.diffQuality === "full") &&
+  /^@@ /m.test(change.diff ?? "")
 
 export function leftClick(action: () => void) {
   return (event: MouseEvent) => {
@@ -151,7 +152,7 @@ const compactCounts = [3, 2, 1].map((maximumSignificantDigits) =>
 function fitCount(label: string, width: number) {
   if (width < 1) return ""
   if (label.length <= width) return label
-  // Keep the sign and the unknown marker while replacing the value with a compact form.
+  // Keep the sign, the approximate marker and the unknown marker while replacing the value.
   const sign = label[0] === "?" ? "" : label[0] ?? ""
   const rest = label.slice(sign.length)
   const estimated = rest.startsWith("~")
@@ -173,16 +174,20 @@ function fitCount(label: string, width: number) {
 }
 
 export function countLabels(stats: CountsProps & Pick<Statistics, "operations">, format: CountFormat = {}) {
-  function label(sign: string, count: number, unknown: number, estimated = 0, reconstructed = 0) {
-    // Submitted writes and reconstructed content supply a magnitude but never a recorded line count.
-    const approximate = estimated > 0 || reconstructed > 0
-    if (format.showUnknown && unknown > 0 && !approximate) return count > 0 ? `${sign}${count}?` : "?"
-    if (stats.operations <= unknown && !approximate) return ""
-    if (format.hideZero && count === 0 && !approximate) return ""
-    return approximate ? `${sign}~${count + estimated + reconstructed}` : `${sign}${count}`
+  function label(sign: string, exact: number, estimated: number, unknown: number) {
+    const known = exact + estimated
+    const approximate = estimated > 0
+    const marker = approximate ? "~" : ""
+    // Unknown counts are never hidden by an approximate value; both markers are shown.
+    if (unknown > 0) return known > 0 ? `${sign}${marker}${known}?` : "?"
+    if (known === 0) return format.hideZero ? "" : `${sign}${marker}${known}`
+    return `${sign}${marker}${known}`
   }
-  const added = label("+", stats.additions, stats.unknownAdditions, stats.estimatedAdditions, stats.reconstructedAdditions)
-  const removed = label("-", stats.deletions, stats.unknownDeletions, 0, stats.reconstructedDeletions)
+  // Reconstructed counts are exact by construction and are never shown with `~`.
+  const added = label("+", stats.additions + stats.reconstructedAdditions,
+    stats.estimatedAdditions, stats.unknownAdditions)
+  const removed = label("-", stats.deletions + stats.reconstructedDeletions,
+    stats.estimatedDeletions, stats.unknownDeletions)
   if (format.width === undefined || countsWidth({ added, removed }) <= format.width) return { added, removed }
   const cells = format.width - Number(!!added && !!removed)
   const left = Math.min(added.length, Math.max(Math.floor(cells / 2), cells - removed.length))
@@ -295,6 +300,9 @@ export function HistoryStatus(props: HistoryProps & { history?: History; compact
       </Show>
       <Show when={!props.compact && props.history?.incomplete}>
         {(count) => <text fg={theme().text.muted}>{`Partial · ${count()} incomplete`}</text>}
+      </Show>
+      <Show when={!props.compact && props.history?.partialDiffs}>
+        {(count) => <text fg={theme().text.muted}>{plural(count(), "partial Diff")}</text>}
       </Show>
       <Show when={!props.compact && props.history?.reconstructed}>
         {(count) => <text fg={theme().text.muted}>{`${count()} reconstructed from session history${

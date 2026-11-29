@@ -1,6 +1,7 @@
-import { prefixedLines, snippet, unifiedCounts } from "./diff"
+import { prefixedLines, snippet, unifiedCounts, parseHunks } from "./diff"
 import { patchOperations } from "./patch-input"
-import type { Change, ChangeKind, PatchOperation } from "./types"
+import { parseFileRead } from "./read"
+import type { Change, ChangeKind, FileRead, PatchOperation } from "./types"
 
 interface Tool {
   readonly type: "tool"
@@ -32,13 +33,23 @@ type Detail = Omit<Change, "id" | "sessionID" | "messageID" | "toolCallID" | "to
   ordinal?: number
 }
 
+export type ParsedEvent =
+  | { readonly type: "change"; readonly change: Change }
+  | { readonly type: "read"; readonly read: FileRead }
+
 export interface ParsedMessage {
   id: string
   type: Message["type"]
   changes: Change[]
+  reads: FileRead[]
+  events: ParsedEvent[]
   directory?: string
   previousDirectory?: string
   nextCwd?: string | null
+  /** Child sessions spawned by completed or failed task tools in this message. */
+  childSessions?: string[]
+  /** Set by the session loader for messages that belong to a subagent session. */
+  childDirectory?: string
 }
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
@@ -75,21 +86,27 @@ function recorded(
   previousPath?: string,
 ): Detail {
   const diff = typeof rawDiff === "string" && rawDiff !== "" ? rawDiff : undefined
+  const hunks = diff === undefined ? undefined : parseHunks(diff)
   const counts = diff === undefined ? undefined : unifiedCounts(diff)
-  const additions = count(metadata.additions) ?? counts?.additions
-  const deletions = count(metadata.deletions) ?? counts?.deletions
-  const headerOnly = diff && additions === 0 && deletions === 0 && /^--- .+\r?\n\+\+\+ .+\r?\n?$/m.test(diff) && !diff.includes("\n@@")
+  const headerOnly = diff !== undefined && hunks !== undefined && hunks.length === 0 &&
+    /^--- .+\r?\n\+\+\+ .+\r?\n?$/m.test(diff)
+  // A header-only patch is a confirmed zero-line textual change (for example a pure move).
+  const additions = headerOnly ? 0 : (count(metadata.additions) ?? counts?.additions)
+  const deletions = headerOnly ? 0 : (count(metadata.deletions) ?? counts?.deletions)
+  const validDiff = hunks !== undefined && hunks.length > 0
   return {
     path,
     previousPath,
     kind: previousPath ? "moved" : status,
     diff,
-    // OpenCode also emits header-only patches for zero textual changes (e.g. a pure move).
-    diffQuality: counts || headerOnly ? "recorded" : "missing",
+    diffQuality: validDiff || headerOnly ? "recorded" : "missing",
     additions,
     deletions,
     noChanges: headerOnly || undefined,
     source: "metadata",
+    ...(diff !== undefined && !validDiff && !headerOnly
+      ? { reason: "native_diff_invalid" as const, reasonDetail: "The recorded Diff has no valid textual hunks." }
+      : {}),
   }
 }
 
@@ -119,12 +136,29 @@ function formattingUncertain(text: string, metadata: Record<string, unknown>) {
 
 function writeFields(name: string, input: Record<string, unknown>, metadata: Record<string, unknown>, text: string) {
   if (name !== "write") return {}
-  const complete = typeof input.content === "string" && metadata.truncated !== true &&
-    !formattingUncertain(text, metadata)
+  const submitted = typeof input.content === "string" ? input.content : undefined
+  const formatted = formattingUncertain(text, metadata)
+  const submittedComplete = submitted !== undefined && metadata.truncated !== true
+  const complete = submittedComplete && !formatted
+  const reason = submitted === undefined
+    ? { reason: "missing_input" as const, reasonDetail: "The write content was not recorded." }
+    : metadata.truncated === true
+      ? { reason: "truncated_input" as const, reasonDetail: "The write result was marked truncated." }
+      : formatted
+        ? { reason: "formatting_uncertain" as const, reasonDetail: "The tool reported a format pass after the write." }
+        : {}
   return {
-    writtenText: complete ? input.content as string : undefined,
+    writtenText: submitted,
+    submittedComplete,
     writtenComplete: complete,
+    ...(formatted ? { formatted: true } : {}),
+    ...reason,
   }
+}
+
+function replacementsIn(text: string) {
+  const match = /\((\d+) replacements?\)/.exec(text)
+  return match ? Number(match[1]) : undefined
 }
 
 function toolDetails(tool: Tool & { state: Extract<Tool["state"], { status: "completed" }> }): Detail[] {
@@ -135,15 +169,27 @@ function toolDetails(tool: Tool & { state: Extract<Tool["state"], { status: "com
   const builtin = name === "edit" || name === "write" || patch
   const operations = patch ? patchOperations(input.patchText ?? input.patch_text) : []
   const patchInput = (op: (typeof operations)[number]) =>
-    fromInput(op.path, op.kind, op.chunks.map((lines) => snippet(op.path, lines)), op.previousPath,
-      metadata.truncated === true ? undefined : op)
+    fromInput(op.path, op.kind, op.chunks.map((chunk) => snippet(op.path, chunk.lines)), op.previousPath, op)
   const enrich = (entry: Detail, fallback: Detail): Detail =>
     entry.diffQuality === "recorded" || !fallback.fragments
       ? entry
       : { ...entry, fragments: fallback.fragments, diffQuality: "partial" }
+  const text = content.find((item) => item.type === "text")?.text ?? ""
+  const editInfo = name === "edit" && typeof input.oldString === "string" && typeof input.newString === "string"
+    ? {
+        oldText: input.oldString,
+        newText: input.newString,
+        replaceAll: input.replaceAll === true,
+        replacements: replacementsIn(text),
+      }
+    : undefined
+  const writeInfo = name === "write" ? writeFields(name, input, metadata, text) : {}
 
   if (Array.isArray(metadata.files)) {
-    // In the built-in V2 patch the result array is in input operation order.
+    const more = metadata.files.some((entry) => object(entry)?.more === true)
+    // A folder listing that stopped early cannot describe every operation; the structured
+    // patch input still can.
+    if (more && operations.length) return operations.map((op, index) => ({ ...patchInput(op), ordinal: index }))
     const aligned = patch && operations.length === metadata.files.length
     const entries = metadata.files.flatMap((raw: unknown, index) => {
       const entry = object(raw)
@@ -153,8 +199,8 @@ function toolDetails(tool: Tool & { state: Extract<Tool["state"], { status: "com
       const modernKind = kind(entry.status, "unknown")
       const legacyPath = patch ? pathString(entry.filePath) : undefined
       const move = legacyPath ? pathString(entry.movePath) : undefined
-      const path = move ?? modernPath ?? legacyPath
-      if (!path || (!builtin && (!modernPath || modernKind === "unknown"))) {
+      const path = move ?? modernPath ?? legacyPath ?? pathString(entry.path) ?? op?.path
+      if (!path) {
         return op ? [{ ...patchInput(op), ordinal: index }] : []
       }
       const status = modernKind === "unknown" ? kind(entry.type, op?.kind ?? "unknown") : modernKind
@@ -163,34 +209,24 @@ function toolDetails(tool: Tool & { state: Extract<Tool["state"], { status: "com
       if (!builtin && name !== "execute" && detail.diffQuality !== "recorded" &&
           detail.additions === undefined && detail.deletions === undefined) return []
       const merged = op ? enrich(detail, patchInput(op)) : detail
-      const stateOperation = metadata.truncated === true ? undefined : op
-      return [{ ...merged, ...(stateOperation ? { patchOperation: stateOperation } : {}), ordinal: index }]
+      const operation = op
+      return [{
+        ...merged,
+        ...(operation ? { patchOperation: operation } : {}),
+        ...(editInfo ? { editInput: editInfo } : {}),
+        ...writeInfo,
+        ...(op?.kind === "added" ? { kind: "added" as const } : {}),
+        ordinal: index,
+      }]
     })
-    if (entries.length) {
-      // V2 passes a file's final formatted text to each earlier write to the same destination.
-      // Its earlier hunks can include changes from a later operation, so don't sum their counts.
-      if (patch && metadata.files.every((entry) => typeof object(entry)?.file === "string")) {
-        const final = new Map<string, ChangeKind>()
-        for (const entry of entries.toReversed()) {
-          const later = final.get(entry.path)
-          if (later && later !== "deleted" && entry.kind !== "deleted") {
-            entry.additions = undefined
-            entry.deletions = undefined
-            entry.stateUncertain = true
-            entry.note = "OpenCode’s recorded Diff may include a later operation on this path. Line counts are unavailable."
-          }
-          if (!later) final.set(entry.path, entry.kind)
-        }
-      }
-      return entries
-    }
+    if (entries.length) return entries
+    if (operations.length) return operations.map((op, index) => ({ ...patchInput(op), ordinal: index }))
   }
 
   // `executed: true` describes provider-side execution, not the outcome of a native OpenCode tool.
   if (!builtin || tool.executed === true) return []
-  const text = content.find((item) => item.type === "text")?.text ?? ""
   if (patch) {
-    if (operations.length) return operations.map(patchInput)
+    if (operations.length) return operations.map((op, index) => ({ ...patchInput(op), ordinal: index }))
     const summary = /^Success\. Updated the following files:\n([\s\S]+)$/.exec(text)
     if (!summary) return []
     const lines = summary[1].split("\n\nLSP errors detected", 1)[0].replace(/\n+$/, "").split("\n")
@@ -201,6 +237,8 @@ function toolDetails(tool: Tool & { state: Extract<Tool["state"], { status: "com
       kind: line[1] === "A" ? "added" : line[1] === "D" ? "deleted" : "modified",
       source: "result",
       diffQuality: "missing",
+      reason: "missing_input" as const,
+      reasonDetail: "Only the patch summary was recorded; the patch input is unavailable.",
     }] : [])
   }
 
@@ -215,7 +253,7 @@ function toolDetails(tool: Tool & { state: Extract<Tool["state"], { status: "com
     const newText = input.newString
     const status = oldText === "" ? "write" : "modified"
     const editInput = typeof oldText === "string" && typeof newText === "string"
-      ? { oldText, newText, replaceAll: input.replaceAll === true }
+      ? { oldText, newText, replaceAll: input.replaceAll === true, replacements: replacementsIn(text) }
       : undefined
     const fallback = editInput && oldText !== newText
       ? fromInput(path, status, [snippet(path, [...prefixedLines(editInput.oldText, "-"), ...prefixedLines(editInput.newText, "+")])])
@@ -224,38 +262,37 @@ function toolDetails(tool: Tool & { state: Extract<Tool["state"], { status: "com
       const detail = recorded(path, kind(file?.status, status), file?.patch || metadata.diff, file ?? {})
       return [{ ...(fallback ? enrich(detail, fallback) : detail), editInput }]
     }
-    if (fallback) return [{ ...fallback, editInput }]
+    if (editInput) {
+      return [{
+        ...fromInput(path, status, []),
+        editInput,
+        ...(status === "write" ? { reason: "missing_input" as const, reasonDetail: "The edit used an empty old string." } : {}),
+      }]
+    }
     return editedPath || pathString(metadata.filepath)
-      ? [{ path, kind: status, diffQuality: "missing", source: editedPath ? "result" : "metadata", editInput }]
+      ? [{ path, kind: status, diffQuality: "missing", source: editedPath ? "result" : "metadata",
+          reason: "missing_input" as const, reasonDetail: "The edit arguments were not recorded." }]
       : []
   }
 
   const status = write
     ? write[1] === "Created" ? "added" : "modified"
     : typeof metadata.exists === "boolean" ? metadata.exists ? "modified" : "added" : "write"
-  const writeInfo = writeFields(name, input, metadata, text)
   if (typeof metadata.diff === "string") return [{ ...recorded(path, status, metadata.diff, metadata), ...writeInfo }]
   if (typeof input.content !== "string" && !write && !pathString(metadata.filepath)) return []
-  // A write's input is the proposed content; formatting may have changed it before completion.
-  // For a confirmed creation it is still the only available volume estimate, so keep it out of
-  // `additions` and expose it as an explicitly approximate count.
+  // A write's input is the proposed content. It becomes an exact baseline only when the
+  // engine can confirm the file did not exist or the previous content is known.
   const lines = status === "added" && typeof input.content === "string" ? prefixedLines(input.content, "+") : []
   const preview = snippet(path, lines)
-  const estimatedAdditions = status === "added" && lines.length > 0 && writeInfo.writtenComplete !== false &&
-    metadata.truncated !== true
-    ? lines.length
-    : undefined
   return [{
     ...fromInput(path, status, preview ? [preview] : []),
     ...writeInfo,
     source: write ? "result" : "input",
-    deletions: status === "added" ? 0 : undefined,
-    estimatedAdditions,
   }]
 }
 
 export function parseMessage(sessionID: string, message: Message): ParsedMessage {
-  const parsed: ParsedMessage = { id: message.id, type: message.type, changes: [] }
+  const parsed: ParsedMessage = { id: message.id, type: message.type, changes: [], reads: [], events: [] }
   if (message.type === "location-switched") {
     parsed.directory = message.location.directory
     parsed.previousDirectory = message.previous?.location.directory
@@ -266,6 +303,21 @@ export function parseMessage(sessionID: string, message: Message): ParsedMessage
   let cwdTime = -Infinity
   for (const tool of tools.values()) {
     const state = tool.state
+    if (tool.name === "task") {
+      const raw = tool.state as unknown as {
+        readonly input?: Readonly<Record<string, unknown>>
+        readonly metadata?: Readonly<Record<string, unknown>> | null
+        readonly content?: readonly { readonly type: string; readonly text?: string }[]
+      }
+      const metadata = object(raw.metadata)
+      const text = raw.content?.find((item) => item.type === "text")?.text
+      const child = pathString(metadata?.sessionId) ?? pathString(raw.input?.task_id) ??
+        (text === undefined ? undefined : /<task id="([^"]+)"/.exec(text)?.[1])
+      if (child) {
+        parsed.childSessions ??= []
+        if (!parsed.childSessions.includes(child)) parsed.childSessions.push(child)
+      }
+    }
     if (state.status !== "completed") continue
     const time = tool.time.completed ?? tool.time.ran ?? tool.time.created
     if (tool.name === "cd" && tool.executed !== true && time >= cwdTime) {
@@ -276,18 +328,34 @@ export function parseMessage(sessionID: string, message: Message): ParsedMessage
         cwdTime = time
       }
     }
+    if (tool.name === "read") {
+      const read = parseFileRead({ ...tool, state })
+      if (read) {
+        read.sessionID = sessionID
+        read.messageID = message.id
+        read.toolCallID = tool.id
+        read.time = time
+        parsed.reads.push(read)
+        parsed.events.push({ type: "read", read })
+      }
+      continue
+    }
     const details = toolDetails({ ...tool, state })
-    details.forEach(({ ordinal, ...detail }, index) => parsed.changes.push({
-      ...detail,
-      // Ordinal within the tool result distinguishes multiple operations on one path.
-      id: JSON.stringify([sessionID, message.id, tool.id, ordinal ?? index, detail.path]),
-      sessionID,
-      messageID: message.id,
-      toolCallID: tool.id,
-      tool: tool.name,
-      time,
-      timeSource: tool.time.completed !== undefined ? "completion" : "start",
-    }))
+    details.forEach(({ ordinal, ...detail }, index) => {
+      const change: Change = {
+        ...detail,
+        // Ordinal within the tool result distinguishes multiple operations on one path.
+        id: JSON.stringify([sessionID, message.id, tool.id, ordinal ?? index, detail.path]),
+        sessionID,
+        messageID: message.id,
+        toolCallID: tool.id,
+        tool: tool.name,
+        time,
+        timeSource: tool.time.completed !== undefined ? "completion" : "start",
+      }
+      parsed.changes.push(change)
+      parsed.events.push({ type: "change", change })
+    })
   }
   return parsed
 }

@@ -22,7 +22,7 @@ const modification = (file: string, patch: string, additions: number, deletions:
   truncated: false,
 })
 
-test("reconstructs write overwrites from the real eight-step transcript without native Diffs", () => {
+test("counts the written volume of every step in the real eight-step transcript", () => {
   const parsed = writeOverwriteMessages.map((message) => parseMessage("ses_one", message))
   const changes = parsed.flatMap((message) => message.changes)
   // Step 5 never ran (no tool call exists), so seven records are complete rather than a parser omission.
@@ -34,55 +34,56 @@ test("reconstructs write overwrites from the real eight-step transcript without 
   const result = history(writeOverwriteMessages)
   expect(result).toMatchObject({
     operations: 7,
-    additions: 1,
+    additions: 27,
     deletions: 2,
-    estimatedAdditions: 5,
-    reconstructedAdditions: 12,
-    reconstructedDeletions: 6,
-    reconstructed: 4,
-    unknownAdditions: 1,
+    estimatedAdditions: 0,
+    estimatedDeletions: 0,
+    reconstructedAdditions: 0,
+    reconstructedDeletions: 0,
+    reconstructed: 0,
+    unknownAdditions: 0,
     unknownDeletions: 0,
-    incomplete: 1,
+    incomplete: 0,
   })
   const entries = result.files[0].changes
   expect(entries.map(({ diffQuality }) => diffQuality)).toEqual([
-    "partial", "recorded", "reconstructed", "recorded", "reconstructed", "reconstructed", "reconstructed",
+    "full", "recorded", "full", "recorded", "full", "full", "full",
   ])
-  expect(entries[0]).toMatchObject({ kind: "added", estimatedAdditions: 5 })
-  expect(entries[0].additions).toBeUndefined()
-  expect(entries[0].deletions).toBe(0)
-  expect(entries[1]).toMatchObject({ additions: 1, deletions: 1, diffQuality: "recorded" })
+  expect(entries[0]).toMatchObject({
+    kind: "added", additions: 5, deletions: 0, countsQuality: "derived", diffQuality: "full",
+  })
+  expect(entries[1]).toMatchObject({ additions: 1, deletions: 1, countsQuality: "recorded" })
 
   expect(entries[2]).toMatchObject({
-    additions: 2, deletions: 1, diffQuality: "reconstructed", source: "reconstructed",
+    additions: 6, deletions: 0, countsQuality: "derived", diffQuality: "full",
   })
-  expect(entries[2].diff).toContain("-Gamma")
   expect(entries[2].diff).toContain("+Zeta")
   expect(entries[2].diff).toContain("+Eta")
-  expect(unifiedCounts(entries[2].diff!)).toEqual({ additions: 2, deletions: 1 })
+  expect(unifiedCounts(entries[2].diff!)).toEqual({ additions: 6, deletions: 0 })
 
-  expect(entries[3]).toMatchObject({ additions: 0, deletions: 1, diffQuality: "recorded" })
+  expect(entries[3]).toMatchObject({ additions: 0, deletions: 1, countsQuality: "recorded" })
   expect(entries[4]).toMatchObject({
-    additions: 0, deletions: 0, diffQuality: "reconstructed", noChanges: true, diff: undefined,
+    additions: 5, deletions: 0, countsQuality: "derived", diffQuality: "full", noChanges: false,
   })
-  expect(entries[5].diff).toBeDefined()
-  expect(unifiedCounts(entries[5].diff!)).toEqual({ additions: 0, deletions: 5 })
+  expect(entries[5]).toMatchObject({
+    additions: 0, deletions: 0, countsQuality: "derived", diffQuality: "full", noChanges: true,
+  })
+  expect(entries[5].diff).toBeUndefined()
   expect(entries[6].diff).toBeDefined()
   expect(unifiedCounts(entries[6].diff!)).toEqual({ additions: 10, deletions: 0 })
-  expect(result.files[0]).toMatchObject({ reconstructed: 4, incomplete: 1 })
-  expect(result.files[0].unknownAdditions).toBe(1)
+  expect(result.files[0]).toMatchObject({ reconstructed: 0, incomplete: 0, unknownAdditions: 0 })
 })
 
 test("staged undo reconstructs from only the messages that remain visible", () => {
   expect(history(writeOverwriteMessages, "/work", "msg_4")).toMatchObject({
-    operations: 3, additions: 1, deletions: 1, reconstructedAdditions: 2, reconstructedDeletions: 1,
-    reconstructed: 1, incomplete: 1, staged: true,
+    operations: 3, additions: 12, deletions: 1, reconstructedAdditions: 0, reconstructedDeletions: 0,
+    reconstructed: 0, incomplete: 0, staged: true,
   })
   const visible = history(writeOverwriteMessages, "/work", "msg_6")
-  expect(visible).toMatchObject({ operations: 4, reconstructedAdditions: 2, reconstructedDeletions: 1, reconstructed: 1 })
+  expect(visible).toMatchObject({ operations: 4, additions: 12, deletions: 2, reconstructed: 0 })
 })
 
-test("a failed patch context makes the baseline unreliable until a new full write", () => {
+test("a failed patch context does not affect the written volume of later overwrites", () => {
   const messages = [
     assistant("msg_1", create("create", "a.txt", "a\nb\nc\n")),
     assistant("msg_2", completed("bad", "edit", { path: "a.txt", oldString: "zzz", newString: "yyy" },
@@ -93,42 +94,42 @@ test("a failed patch context makes the baseline unreliable until a new full writ
   ]
   const result = history(messages)
   expect(result.files[0].changes[1]).toMatchObject({ additions: 1, deletions: 1, diffQuality: "recorded" })
-  expect(result.files[0].changes[2]).toMatchObject({ diffQuality: "missing", incomplete: true })
-  expect(result.files[0].changes[2].additions).toBeUndefined()
-  expect(result.files[0].changes[2].deletions).toBeUndefined()
-  expect(result.files[0].changes[3]).toMatchObject({
-    diffQuality: "reconstructed", additions: 1, deletions: 1,
+  expect(result.files[0].changes[2]).toMatchObject({
+    diffQuality: "full", additions: 2, deletions: 0, countsQuality: "derived", incomplete: false,
   })
+  expect(result.files[0].changes[3]).toMatchObject({
+    diffQuality: "full", additions: 2, deletions: 0, countsQuality: "derived",
+  })
+  expect(result).toMatchObject({ additions: 8, deletions: 1, incomplete: 0 })
 })
 
-test("truncated write content is not used as a trusted baseline", () => {
+test("truncated write content is estimated, while later complete writes stay exact", () => {
   const messages = [
     assistant("msg_1", create("create", "big.txt", "a\nb\nc\n", true)),
     assistant("msg_2", write("overwrite", "big.txt", "x\n")),
     assistant("msg_3", write("next", "big.txt", "x\ny\n")),
   ]
   const changes = history(messages).files[0].changes
-  expect(changes[0]).toMatchObject({ diffQuality: "partial" })
-  expect(changes[0].estimatedAdditions).toBeUndefined()
-  expect(changes[1]).toMatchObject({ diffQuality: "missing", incomplete: true })
-  expect(changes[1].additions).toBeUndefined()
-  expect(changes[1].deletions).toBeUndefined()
-  expect(changes[2]).toMatchObject({ diffQuality: "reconstructed", additions: 1, deletions: 0 })
+  expect(changes[0]).toMatchObject({
+    diffQuality: "partial", incomplete: false, reason: "truncated_input", estimatedAdditions: 3,
+  })
+  expect(changes[0].additions).toBeUndefined()
+  expect(changes[1]).toMatchObject({ diffQuality: "full", additions: 1, deletions: 0 })
+  expect(changes[2]).toMatchObject({ diffQuality: "full", additions: 2, deletions: 0 })
+  expect(history(messages)).toMatchObject({ additions: 3, deletions: 0, estimatedAdditions: 3, incomplete: 0 })
 })
 
-test("a write with no prior history stays unknown, but establishes content for later overwrites", () => {
+test("writes count submitted content regardless of prior history", () => {
   const messages = [
     assistant("msg_1", write("first", "a.txt", "a\nb\n")),
     assistant("msg_2", write("second", "a.txt", "a\nc\n")),
   ]
   const changes = history(messages).files[0].changes
-  expect(changes[0]).toMatchObject({ diffQuality: "missing", incomplete: true })
-  expect(changes[0].additions).toBeUndefined()
-  expect(changes[0].deletions).toBeUndefined()
-  expect(changes[1]).toMatchObject({ diffQuality: "reconstructed", additions: 1, deletions: 1 })
+  expect(changes[0]).toMatchObject({ diffQuality: "full", additions: 2, deletions: 0, incomplete: false })
+  expect(changes[1]).toMatchObject({ diffQuality: "full", additions: 2, deletions: 0 })
 })
 
-test("patch input updates the baseline even when its native Diff is unavailable", () => {
+test("patch input supplies exact counts and later writes count their full content", () => {
   const patchText = "*** Begin Patch\n*** Update File: a.txt\n@@\n a\n-b\n+c\n*** End Patch"
   const messages = [
     assistant("msg_1", create("create", "a.txt", "a\nb\n")),
@@ -136,9 +137,13 @@ test("patch input updates the baseline even when its native Diff is unavailable"
       "Success. Updated the following files:\nM a.txt", { files: [{ file: "a.txt", status: "modified" }] })),
     assistant("msg_3", write("overwrite", "a.txt", "a\nc\nd\n")),
   ]
-  const changes = history(messages).files[0].changes
-  expect(changes[1]).toMatchObject({ diffQuality: "partial", additions: undefined })
-  expect(changes[2]).toMatchObject({ diffQuality: "reconstructed", additions: 1, deletions: 0 })
+  const result = history(messages)
+  const changes = result.files[0].changes
+  expect(changes[1]).toMatchObject({
+    diffQuality: "reconstructed", countsQuality: "derived", additions: 1, deletions: 1,
+  })
+  expect(changes[2]).toMatchObject({ diffQuality: "full", additions: 3, deletions: 0 })
+  expect(result).toMatchObject({ additions: 6, deletions: 1, incomplete: 0 })
 })
 
 test("moves carry content to the destination and deletions clear it", () => {
@@ -161,9 +166,9 @@ test("moves carry content to the destination and deletions clear it", () => {
   ]
   const result = history(messages)
   const destination = result.files.find((file) => file.path === "/work/new.txt")!
-  expect(destination.changes[0]).toMatchObject({ kind: "moved", previousPath: "/work/old.txt" })
-  expect(destination.changes[1]).toMatchObject({ diffQuality: "reconstructed", additions: 1, deletions: 1 })
-  expect(destination.changes[2]).toMatchObject({ kind: "deleted" })
-  expect(destination.changes[3]).toMatchObject({ diffQuality: "missing", incomplete: true })
-  expect(destination.changes[3].additions).toBeUndefined()
+  expect(destination.changes[0]).toMatchObject({ kind: "moved", previousPath: "/work/old.txt", additions: 0, deletions: 0 })
+  expect(destination.changes[1]).toMatchObject({ diffQuality: "full", additions: 2, deletions: 0 })
+  expect(destination.changes[2]).toMatchObject({ kind: "deleted", additions: 0, deletions: 2 })
+  expect(destination.changes[3]).toMatchObject({ kind: "added", additions: 1, deletions: 0 })
+  expect(result).toMatchObject({ additions: 5, deletions: 2, incomplete: 0 })
 })

@@ -26,19 +26,19 @@ test("aggregate chronological edits and count known additions/deletions rather t
   ]
   const result = history(data)
   expect(result).toMatchObject({
-    operations: 3, additions: 2, deletions: 2, reconstructedAdditions: 1, reconstructedDeletions: 2,
-    reconstructed: 1, incomplete: 0, unknownAdditions: 0, unknownDeletions: 0,
+    operations: 3, additions: 3, deletions: 2, reconstructedAdditions: 0, reconstructedDeletions: 0,
+    reconstructed: 0, incomplete: 0, unknownAdditions: 0, unknownDeletions: 0,
   })
   expect(result.files).toHaveLength(1)
   expect(result.files[0].lastModified).toBe(time + 2)
   expect(result.files[0].changes.map((change) => change.kind)).toEqual(["added", "modified", "deleted"])
   expect(result.files[0].changes[1]).toMatchObject({
-    diffQuality: "reconstructed", source: "reconstructed", additions: 1, deletions: 2,
+    diffQuality: "full", additions: 1, deletions: 0, countsQuality: "derived",
   })
   expect(history(data, "/work", "msg_fork_10")).toMatchObject({ staged: true, operations: 1 })
 })
 
-test("aggregate submitted-write estimates separately from recorded counts", () => {
+test("count a confirmed creation exactly and keep submitted content as a baseline", () => {
   const data = [
     assistant("msg_create", completed("create", "write", { path: "a.ts", content: "one\ntwo\nthree\n" },
       "Created file successfully: a.ts")),
@@ -46,12 +46,12 @@ test("aggregate submitted-write estimates separately from recorded counts", () =
   ]
   const result = history(data)
   expect(result).toMatchObject({
-    operations: 2, additions: 1, deletions: 1, estimatedAdditions: 3,
-    unknownAdditions: 1, unknownDeletions: 0, incomplete: 1,
+    operations: 2, additions: 4, deletions: 1, estimatedAdditions: 0,
+    unknownAdditions: 0, unknownDeletions: 0, incomplete: 0,
   })
-  expect(result.files[0]).toMatchObject({ additions: 1, deletions: 1, estimatedAdditions: 3, incomplete: 1 })
-  expect(result.files[0].changes[0]).toMatchObject({ estimatedAdditions: 3 })
-  expect(result.files[0].changes[0].additions).toBeUndefined()
+  expect(result.files[0]).toMatchObject({ additions: 4, deletions: 1, estimatedAdditions: 0, incomplete: 0 })
+  expect(result.files[0].changes[0]).toMatchObject({ kind: "added", additions: 3, deletions: 0, countsQuality: "derived" })
+  expect(result.files[0].changes[0].estimatedAdditions).toBeUndefined()
 })
 
 test("normalize paths on the server platform lexically, including drive, UNC and machine paths", () => {

@@ -14,10 +14,10 @@ function Ratio(props: { context: Context; history: History; width: number }) {
   const theme = () => props.context.theme
   // Include submitted-write estimates and reconstructed diffs so the ratio follows the displayed counts.
   const added = () => props.history.additions + props.history.estimatedAdditions + props.history.reconstructedAdditions
-  const known = () => added() + props.history.deletions + props.history.reconstructedDeletions
+  const known = () => added() + props.history.deletions + props.history.estimatedDeletions + props.history.reconstructedDeletions
   const addedCells = () => {
     const additions = added()
-    const deletions = props.history.deletions + props.history.reconstructedDeletions
+    const deletions = props.history.deletions + props.history.estimatedDeletions + props.history.reconstructedDeletions
     if (!additions) return 0
     if (!deletions) return props.width
     const rounded = Math.round(props.width * additions / known())
