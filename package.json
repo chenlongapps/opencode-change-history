@@ -25,6 +25,7 @@
     "src/tui.tsx",
     "src/session-history.ts",
     "src/core/diff.ts",
+    "src/core/content.ts",
     "src/core/history.ts",
     "src/core/parser.ts",
     "src/core/patch-input.ts",

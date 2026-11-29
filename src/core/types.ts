@@ -5,6 +5,23 @@ export interface LineCounts {
 
 export type ChangeKind = "added" | "modified" | "deleted" | "moved" | "write" | "unknown"
 
+export type DiffQuality = "recorded" | "reconstructed" | "partial" | "missing"
+
+/** Exact replacement arguments recorded for an edit tool call. */
+export interface EditInput {
+  oldText: string
+  newText: string
+  replaceAll: boolean
+}
+
+/** One file operation from a patch/apply_patch tool input. */
+export interface PatchOperation {
+  path: string
+  previousPath?: string
+  kind: ChangeKind
+  chunks: string[][]
+}
+
 export interface Change extends LineCounts {
   id: string
   sessionID: string
@@ -20,9 +37,21 @@ export interface Change extends LineCounts {
   estimatedAdditions?: number
   diff?: string
   fragments?: string[]
-  diffQuality: "recorded" | "partial" | "missing"
-  source: "metadata" | "input" | "result"
+  diffQuality: DiffQuality
+  source: "metadata" | "input" | "result" | "reconstructed"
   note?: string
+  /** Complete text submitted to a successful write, including an empty string. */
+  writtenText?: string
+  /** False when a write's recorded text is missing, truncated or may have been reformatted. */
+  writtenComplete?: boolean
+  /** Replacement arguments available when an edit result has no native Diff. */
+  editInput?: EditInput
+  /** A structured patch operation available when a patch result has no native Diff. */
+  patchOperation?: PatchOperation
+  /** The operation is confirmed to have left the text unchanged. */
+  noChanges?: boolean
+  /** The recorded Diff may describe a later state and must not update the in-memory baseline. */
+  stateUncertain?: boolean
 }
 
 export interface RecordedChange extends Change {
@@ -35,6 +64,9 @@ export interface Statistics {
   additions: number
   deletions: number
   estimatedAdditions: number
+  reconstructedAdditions: number
+  reconstructedDeletions: number
+  reconstructed: number
   unknownAdditions: number
   unknownDeletions: number
   incomplete: number

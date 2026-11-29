@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import type { OpenCodeEvent, SessionInfo, SessionMessageInfo, SessionToolSuccess } from "@opencode/client"
 import { openSessionHistory, type HistoryClient, type HistoryState } from "../src/session-history"
-import { assistant, edit, time, user } from "./fixtures/messages"
+import { assistant, completed, edit, time, user } from "./fixtures/messages"
 
 type Ready = Extract<HistoryState, { status: "ready" }>
 const ses = "ses_one"
@@ -248,6 +248,34 @@ test("reconnect reconciles changes that happened while the native event stream w
     const reloaded = await states.ready((state) => state.history.operations === 2)
     expect(reloaded.history.files[1].path).toBe(`/${ses}/src/offline.ts`)
     expect(fixture.calls.sessions).toBe(2)
+  } finally {
+    history.dispose()
+  }
+})
+
+test("incremental write updates rebuild the baseline and survive a full refresh", async () => {
+  const create = completed("create", "write", { path: "/work/a.txt", content: "a\nb\n" },
+    "Created file successfully: a.txt", { truncated: false })
+  const overwrite = completed("overwrite", "write", { path: "/work/a.txt", content: "a\nc\n" },
+    "Wrote file successfully: a.txt", { truncated: false })
+  const transcript: SessionMessageInfo[] = [assistant("msg_create", create)]
+  const fixture = model(transcript)
+  const feed = events()
+  const states = publications()
+  const history = openSessionHistory(ses, fixture.client, feed.listen, states.publish)
+  try {
+    expect((await states.ready()).history.operations).toBe(1)
+    transcript.push(assistant("msg_overwrite", overwrite))
+    feed.emit(success("msg_overwrite", "overwrite"))
+    const incremental = await states.ready((state) => state.history.operations === 2)
+    expect(incremental.history.files[0].changes[1]).toMatchObject({
+      diffQuality: "reconstructed", additions: 1, deletions: 1,
+    })
+    feed.emit({ type: "server.connected", id: "evt_connect", data: {} })
+    const refreshed = await states.ready((state) => state.history.operations === 2 && fixture.calls.sessions === 2)
+    expect(refreshed.history.files[0].changes[1]).toMatchObject({
+      diffQuality: "reconstructed", additions: 1, deletions: 1,
+    })
   } finally {
     history.dispose()
   }

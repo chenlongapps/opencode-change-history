@@ -13,7 +13,8 @@ export function sortFiles(files: readonly FileHistory[], mode: SortMode, directo
     const unknown = (file: FileHistory) =>
       Number(file.unknownAdditions === file.operations && file.unknownDeletions === file.operations)
     return files.toSorted((a, b) => unknown(a) - unknown(b) ||
-      (b.additions + b.deletions) - (a.additions + a.deletions) || pathOrder(a, b))
+      (b.additions + b.deletions + b.reconstructedAdditions + b.reconstructedDeletions) -
+      (a.additions + a.deletions + a.reconstructedAdditions + a.reconstructedDeletions) || pathOrder(a, b))
   }
   return files.toSorted(pathOrder)
 }

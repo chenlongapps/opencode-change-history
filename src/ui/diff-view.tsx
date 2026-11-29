@@ -110,12 +110,21 @@ export function DiffView(props: PaneProps & {
       <Show when={props.change.note}>
         {(note) => notice(() => visible(note()))}
       </Show>
+      <Show when={props.change.diffQuality === "reconstructed" && hasHunks(props.change)}>
+        {notice(() => "Reconstructed from recorded session content · not a native Diff.")}
+      </Show>
       <Switch>
+        <Match when={props.change.noChanges}>
+          {notice(() => "No Changes")}
+        </Match>
         <Match when={hasHunks(props.change) && props.change.diff}>
           {(patch) => <Patch text={patch()} />}
         </Match>
         <Match when={props.change.diffQuality === "recorded"}>
           {notice(() => "The recorded Diff has no textual hunks.")}
+        </Match>
+        <Match when={props.change.diffQuality === "reconstructed"}>
+          {notice(() => "The reconstructed Diff has no textual hunks.")}
         </Match>
         <Match when={props.change.fragments?.length}>
           {notice(() => "Preview from tool input · positions and changes are unverified.")}

@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- In-memory content baselines from successful `write` input and recorded `edit`, `patch`, and `apply_patch` diffs.
+- Reconstructed unified diffs and line counts for `write` overwrites that OpenCode records without a native Diff, clearly labeled **Reconstructed**.
+- Separate confirmed, estimated and reconstructed totals in summaries; **No Changes** for confirmed no-op writes.
+
+### Fixed
+
+- Whole-file `write` overwrites no longer show `No Diff · Counts unknown` when a trusted baseline exists.
+- Failed patch contexts, truncated write content, unknown modifications and detected formatting invalidate the baseline instead of producing false precision.
+
+### Known limitations
+
+- A session that starts with an overwrite has no baseline for that first overwrite.
+- Very large whole-file rewrites that exceed the in-memory Diff edit limit remain unknown.
+- Formatting performed after a write is only detected when the session record exposes it.
+
 ## [0.1.0]
 
 <!-- Add the actual release date (YYYY-MM-DD) when publishing. -->

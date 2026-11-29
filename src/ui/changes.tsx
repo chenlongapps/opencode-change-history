@@ -50,7 +50,7 @@ function FileHeader(props: {
     const label = plural(file.operations, "edit")
     const short = `${file.operations}e`
     const counts = countsWidth(countLabels(file, countsFormat))
-    const partial = file.incomplete ? "Partial" : ""
+    const partial = file.incomplete ? "Partial" : file.reconstructed ? "Reconstructed" : ""
     const status = partial && width < short.length + partial.length + 7 ? "!" : partial
     const reserved = 1 + (status ? status.length + 1 : 0)
     const statsWidth = label.length + counts + reserved

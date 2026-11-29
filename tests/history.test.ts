@@ -25,10 +25,16 @@ test("aggregate chronological edits and count known additions/deletions rather t
     assistant("msg_fork_10", write, write, completed("delete", "patch", {}, "OK", { files: [deleted] })),
   ]
   const result = history(data)
-  expect(result).toMatchObject({ operations: 3, additions: 2, deletions: 2, incomplete: 1, unknownAdditions: 1, unknownDeletions: 1 })
+  expect(result).toMatchObject({
+    operations: 3, additions: 2, deletions: 2, reconstructedAdditions: 1, reconstructedDeletions: 2,
+    reconstructed: 1, incomplete: 0, unknownAdditions: 0, unknownDeletions: 0,
+  })
   expect(result.files).toHaveLength(1)
   expect(result.files[0].lastModified).toBe(time + 2)
   expect(result.files[0].changes.map((change) => change.kind)).toEqual(["added", "modified", "deleted"])
+  expect(result.files[0].changes[1]).toMatchObject({
+    diffQuality: "reconstructed", source: "reconstructed", additions: 1, deletions: 2,
+  })
   expect(history(data, "/work", "msg_fork_10")).toMatchObject({ staged: true, operations: 1 })
 })
 

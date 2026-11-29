@@ -26,6 +26,7 @@ const theme = {
 function file(path: string, counts: Partial<FileHistory> = {}): FileHistory {
   return {
     path, changes: [], lastModified: 0, operations: 1, additions: 0, deletions: 0, estimatedAdditions: 0,
+    reconstructedAdditions: 0, reconstructedDeletions: 0, reconstructed: 0,
     unknownAdditions: 0, unknownDeletions: 0, incomplete: 0, ...counts,
   }
 }

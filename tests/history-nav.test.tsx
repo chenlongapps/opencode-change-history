@@ -164,6 +164,21 @@ test("renders submitted-write estimates as approximate counts and status", async
   expect(status).not.toContain("Some counts unknown")
 })
 
+test("marks reconstructed edits and confirmed no-change writes in the history status", async () => {
+  await using ui = await history([
+    change(1, { diffQuality: "reconstructed", source: "reconstructed", additions: 2, deletions: 1, incomplete: false }),
+    change(2, { diffQuality: "reconstructed", source: "reconstructed", additions: 0, deletions: 0, noChanges: true, incomplete: false }),
+  ], 100)
+  expect(ui.rows()[1]).toContain("+~2 -~1")
+  const x = ui.rows()[2].indexOf("─")
+  await ui.mockMouse.click(x, 0)
+  await ui.flush()
+  expect(ui.rows().join("\n")).toContain("Reconstructed")
+  await ui.press("right")
+  expect(ui.rows().join("\n")).toContain("Reconstructed · No Changes")
+  expect(ui.rows().join("\n")).not.toContain("No Diff")
+})
+
 test("preserves unknown counts and marks any abbreviated value as approximate", async () => {
   await using ui = await history([
     change(1, { additions: 0, deletions: undefined, diffQuality: "partial", incomplete: true }),

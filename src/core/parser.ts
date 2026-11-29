@@ -1,6 +1,6 @@
 import { prefixedLines, snippet, unifiedCounts } from "./diff"
 import { patchOperations } from "./patch-input"
-import type { Change, ChangeKind } from "./types"
+import type { Change, ChangeKind, PatchOperation } from "./types"
 
 interface Tool {
   readonly type: "tool"
@@ -88,11 +88,18 @@ function recorded(
     diffQuality: counts || headerOnly ? "recorded" : "missing",
     additions,
     deletions,
+    noChanges: headerOnly || undefined,
     source: "metadata",
   }
 }
 
-function fromInput(path: string, status: ChangeKind, fragments: (string | undefined)[], previousPath?: string): Detail {
+function fromInput(
+  path: string,
+  status: ChangeKind,
+  fragments: (string | undefined)[],
+  previousPath?: string,
+  patchOperation?: PatchOperation,
+): Detail {
   const present = fragments.filter((diff): diff is string => diff !== undefined)
   return {
     path,
@@ -101,6 +108,22 @@ function fromInput(path: string, status: ChangeKind, fragments: (string | undefi
     fragments: present.length ? present : undefined,
     diffQuality: present.length ? "partial" : "missing",
     source: "input",
+    patchOperation,
+  }
+}
+
+function formattingUncertain(text: string, metadata: Record<string, unknown>) {
+  if (metadata.formatted === true || metadata.format === true || metadata.formatting === true) return true
+  return /\b(?:formatted|reformatted|formatting) (?:the )?file\b/i.test(text)
+}
+
+function writeFields(name: string, input: Record<string, unknown>, metadata: Record<string, unknown>, text: string) {
+  if (name !== "write") return {}
+  const complete = typeof input.content === "string" && metadata.truncated !== true &&
+    !formattingUncertain(text, metadata)
+  return {
+    writtenText: complete ? input.content as string : undefined,
+    writtenComplete: complete,
   }
 }
 
@@ -112,7 +135,8 @@ function toolDetails(tool: Tool & { state: Extract<Tool["state"], { status: "com
   const builtin = name === "edit" || name === "write" || patch
   const operations = patch ? patchOperations(input.patchText ?? input.patch_text) : []
   const patchInput = (op: (typeof operations)[number]) =>
-    fromInput(op.path, op.kind, op.chunks.map((lines) => snippet(op.path, lines)), op.previousPath)
+    fromInput(op.path, op.kind, op.chunks.map((lines) => snippet(op.path, lines)), op.previousPath,
+      metadata.truncated === true ? undefined : op)
   const enrich = (entry: Detail, fallback: Detail): Detail =>
     entry.diffQuality === "recorded" || !fallback.fragments
       ? entry
@@ -138,7 +162,9 @@ function toolDetails(tool: Tool & { state: Extract<Tool["state"], { status: "com
       const detail = recorded(path, status, entry.patch ?? (legacyPath ? entry.diff : undefined), entry, previous)
       if (!builtin && name !== "execute" && detail.diffQuality !== "recorded" &&
           detail.additions === undefined && detail.deletions === undefined) return []
-      return [{ ...(op ? enrich(detail, patchInput(op)) : detail), ordinal: index }]
+      const merged = op ? enrich(detail, patchInput(op)) : detail
+      const stateOperation = metadata.truncated === true ? undefined : op
+      return [{ ...merged, ...(stateOperation ? { patchOperation: stateOperation } : {}), ordinal: index }]
     })
     if (entries.length) {
       // V2 passes a file's final formatted text to each earlier write to the same destination.
@@ -150,6 +176,7 @@ function toolDetails(tool: Tool & { state: Extract<Tool["state"], { status: "com
           if (later && later !== "deleted" && entry.kind !== "deleted") {
             entry.additions = undefined
             entry.deletions = undefined
+            entry.stateUncertain = true
             entry.note = "OpenCode’s recorded Diff may include a later operation on this path. Line counts are unavailable."
           }
           if (!later) final.set(entry.path, entry.kind)
@@ -187,34 +214,40 @@ function toolDetails(tool: Tool & { state: Extract<Tool["state"], { status: "com
     const oldText = input.oldString
     const newText = input.newString
     const status = oldText === "" ? "write" : "modified"
-    const fallback = typeof oldText === "string" && typeof newText === "string" && oldText !== newText
-      ? fromInput(path, status, [snippet(path, [...prefixedLines(oldText, "-"), ...prefixedLines(newText, "+")])])
+    const editInput = typeof oldText === "string" && typeof newText === "string"
+      ? { oldText, newText, replaceAll: input.replaceAll === true }
+      : undefined
+    const fallback = editInput && oldText !== newText
+      ? fromInput(path, status, [snippet(path, [...prefixedLines(editInput.oldText, "-"), ...prefixedLines(editInput.newText, "+")])])
       : undefined
     if (file || typeof metadata.diff === "string") {
       const detail = recorded(path, kind(file?.status, status), file?.patch || metadata.diff, file ?? {})
-      return [fallback ? enrich(detail, fallback) : detail]
+      return [{ ...(fallback ? enrich(detail, fallback) : detail), editInput }]
     }
-    if (fallback) return [fallback]
+    if (fallback) return [{ ...fallback, editInput }]
     return editedPath || pathString(metadata.filepath)
-      ? [{ path, kind: status, diffQuality: "missing", source: editedPath ? "result" : "metadata" }]
+      ? [{ path, kind: status, diffQuality: "missing", source: editedPath ? "result" : "metadata", editInput }]
       : []
   }
 
   const status = write
     ? write[1] === "Created" ? "added" : "modified"
     : typeof metadata.exists === "boolean" ? metadata.exists ? "modified" : "added" : "write"
-  if (typeof metadata.diff === "string") return [recorded(path, status, metadata.diff, metadata)]
+  const writeInfo = writeFields(name, input, metadata, text)
+  if (typeof metadata.diff === "string") return [{ ...recorded(path, status, metadata.diff, metadata), ...writeInfo }]
   if (typeof input.content !== "string" && !write && !pathString(metadata.filepath)) return []
   // A write's input is the proposed content; formatting may have changed it before completion.
   // For a confirmed creation it is still the only available volume estimate, so keep it out of
   // `additions` and expose it as an explicitly approximate count.
   const lines = status === "added" && typeof input.content === "string" ? prefixedLines(input.content, "+") : []
   const preview = snippet(path, lines)
-  const estimatedAdditions = status === "added" && lines.length > 0 && metadata.truncated !== true
+  const estimatedAdditions = status === "added" && lines.length > 0 && writeInfo.writtenComplete !== false &&
+    metadata.truncated !== true
     ? lines.length
     : undefined
   return [{
     ...fromInput(path, status, preview ? [preview] : []),
+    ...writeInfo,
     source: write ? "result" : "input",
     deletions: status === "added" ? 0 : undefined,
     estimatedAdditions,

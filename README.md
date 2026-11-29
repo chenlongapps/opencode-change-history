@@ -9,7 +9,7 @@ View the file changes recorded for the current [OpenCode](https://opencode.ai/) 
 ## Features
 
 - A **Changes** sidebar with cumulative line counts, an additions/deletions bar, and a collapsible file tree.
-- A **Change history** dialog with a per-file timeline, native unified diffs, and clearly labeled partial previews.
+- A **Change history** dialog with a per-file timeline, native unified diffs, reconstructed diffs for whole-file writes, and clearly labeled partial previews.
 - Updates as OpenCode records tool results, with manual refresh and support for staged undo, redo, and committed undo.
 - Support for native OpenCode V2 tool results and recognized V1 tool records migrated into V2.
 
@@ -58,20 +58,26 @@ The installation example uses `@latest` so OpenCode can manage updates. If you p
 
 The plugin pages through the current session's messages using the public OpenCode V2 client. It extracts file operations from successful tool results and aggregates them in memory. Tool-completion events trigger incremental updates. Switching sessions drops the previous session's in-memory history; reconnecting or refreshing reloads it from OpenCode.
 
+While aggregating, the plugin maintains an in-memory text baseline for each path. Successful `write` calls supply the submitted text, and recorded `edit`, `patch`, and `apply_patch` diffs update that baseline after strict context validation. When a `write` overwrites a file without a native Diff, the plugin compares the saved baseline with the new text and labels the resulting Diff **Reconstructed**. Native Diffs always take priority and are never also counted as reconstructed. Failed patch validation, truncated content, unknown modifications, and detected formatting discard the baseline instead of producing a precise-looking result.
+
 The plugin doesn't use Git, snapshots, the working tree, or the OpenCode database to reconstruct changes. OpenCode manages the installation cache and saves the dialog's splitter width when you resize it. The plugin stores no separate change history.
 
 ## Counting rules
 
 - Totals measure work recorded over time. Adding 10 lines and later removing those same lines counts as **+10 / −10**.
 - Successful `edit`, `patch`, `write`, migrated `apply_patch`, and tools such as Code Mode `execute` with explicit file-change metadata can contribute. Failed or unfinished calls and shell commands without structured file-change results do not count.
-- Known line counts contribute to confirmed totals. `?` means counts are incomplete; a wholly unknown direction may be omitted. The bar uses known counts only.
-- `~` marks a display total that includes estimated added lines from the submitted text of a confirmed `write` creation. Estimates stay out of confirmed totals. `Partial` marks records lacking a full diff or complete line counts. Previews synthesized from tool input are labeled and cannot confirm changes.
+- Known native line counts contribute to confirmed totals. `?` means counts are incomplete; a wholly unknown direction may be omitted. The bar uses known counts only.
+- `~` marks a display total that includes estimated added lines from a confirmed `write` creation or line counts from a reconstructed whole-file write. These values stay out of confirmed totals, and summaries report how many operations were reconstructed.
+- **Reconstructed** means the plugin compared the new write text with a trusted in-memory baseline from earlier session records. The Diff and counts are derived, not native. **No Changes** means a successful operation was confirmed to leave the text unchanged. **Partial** marks records lacking a full diff or complete line counts, and **Counts unknown** means no reliable comparison was possible. Previews synthesized from tool input are labeled and cannot confirm changes.
 - Staged undo hides the affected history until redo. Committed undo removes the history whose messages OpenCode deleted. Forks show the history OpenCode copied; subagent changes appear in their own sessions.
 
 ## Known limitations
 
 - Edits made outside the session's recorded tools are invisible. Shell changes without metadata, and file changes a tool made before failing, cannot be reconstructed.
-- `write` overwrites may record an operation without a diff. Code Mode limits how many changes it records and how large patches can be.
+- Reconstruction needs a trusted baseline: a successful `write` with complete submitted text, or a recorded edit/patch diff that applies cleanly. A session that begins with an overwrite has no baseline for that first overwrite; later complete writes establish one again.
+- Reconstructed counts reflect the submitted write text and recorded diffs. If OpenCode formatted the file after the write without recording that fact, the reconstructed result can differ from the formatted file.
+- Very large whole-file rewrites that exceed the in-memory Diff edit limit remain `Counts unknown` instead of receiving an approximate line count.
+- Code Mode limits how many changes it records and how large patches can be. `write` records without content (for example, truncated input) are not used as baselines.
 - Paths are normalized lexically. Unrecorded working directories, symlinks, and aliases across environments cannot be resolved retroactively. Moves with both paths recorded appear under the destination.
 
 ## Compatibility

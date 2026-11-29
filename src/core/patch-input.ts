@@ -1,19 +1,12 @@
-import type { ChangeKind } from "./types"
-
-interface Operation {
-  path: string
-  previousPath?: string
-  kind: ChangeKind
-  chunks: string[][]
-}
+import type { PatchOperation } from "./types"
 
 /** Read only the recorded patch grammar. No attempt to locate hunks in a file. */
-export function patchOperations(input: unknown): Operation[] {
+export function patchOperations(input: unknown): PatchOperation[] {
   if (typeof input !== "string") return []
   const lines = input.replaceAll("\r\n", "\n").trimEnd().split("\n")
   if (lines[0] !== "*** Begin Patch" || lines.at(-1) !== "*** End Patch") return []
-  const operations: Operation[] = []
-  let current: Operation | undefined
+  const operations: PatchOperation[] = []
+  let current: PatchOperation | undefined
   for (const line of lines.slice(1, -1)) {
     const header = /^\*\*\* (Add|Update|Delete) File: (.+)$/.exec(line)
     if (header) {

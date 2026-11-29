@@ -9,7 +9,8 @@ export type Context = Plugin.Context
 export type HistoryProps = { context: Context; state: HistoryState }
 export type PaneProps = { context: Context; focused: boolean; focus: () => void }
 type CountsProps = Pick<Statistics,
-  "additions" | "deletions" | "estimatedAdditions" | "unknownAdditions" | "unknownDeletions">
+  "additions" | "deletions" | "estimatedAdditions" | "reconstructedAdditions" | "reconstructedDeletions" |
+  "unknownAdditions" | "unknownDeletions">
 type CountFormat = { hideZero?: boolean; showUnknown?: boolean; width?: number }
 export type CountColumns = { added: number; removed: number }
 
@@ -17,7 +18,8 @@ export const visible = (text: string) => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x
 export const inline = (text: string) => visible(text).replace(/[\r\n\t]/g, " ")
 export const pathLabel = (path: string, directory: string) => inline(relativeLabel(path, directory))
 export const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`
-export const hasHunks = (change: RecordedChange) => change.diffQuality === "recorded" && /^@@ /m.test(change.diff ?? "")
+export const hasHunks = (change: RecordedChange) =>
+  (change.diffQuality === "recorded" || change.diffQuality === "reconstructed") && /^@@ /m.test(change.diff ?? "")
 
 export function leftClick(action: () => void) {
   return (event: MouseEvent) => {
@@ -171,16 +173,16 @@ function fitCount(label: string, width: number) {
 }
 
 export function countLabels(stats: CountsProps & Pick<Statistics, "operations">, format: CountFormat = {}) {
-  function label(sign: string, count: number, unknown: number, estimated = 0) {
-    // A submitted write preview supplies a magnitude but never a recorded line count.
-    const approximate = estimated > 0
+  function label(sign: string, count: number, unknown: number, estimated = 0, reconstructed = 0) {
+    // Submitted writes and reconstructed content supply a magnitude but never a recorded line count.
+    const approximate = estimated > 0 || reconstructed > 0
     if (format.showUnknown && unknown > 0 && !approximate) return count > 0 ? `${sign}${count}?` : "?"
     if (stats.operations <= unknown && !approximate) return ""
     if (format.hideZero && count === 0 && !approximate) return ""
-    return approximate ? `${sign}~${count + estimated}` : `${sign}${count}`
+    return approximate ? `${sign}~${count + estimated + reconstructed}` : `${sign}${count}`
   }
-  const added = label("+", stats.additions, stats.unknownAdditions, stats.estimatedAdditions)
-  const removed = label("-", stats.deletions, stats.unknownDeletions)
+  const added = label("+", stats.additions, stats.unknownAdditions, stats.estimatedAdditions, stats.reconstructedAdditions)
+  const removed = label("-", stats.deletions, stats.unknownDeletions, 0, stats.reconstructedDeletions)
   if (format.width === undefined || countsWidth({ added, removed }) <= format.width) return { added, removed }
   const cells = format.width - Number(!!added && !!removed)
   const left = Math.min(added.length, Math.max(Math.floor(cells / 2), cells - removed.length))
@@ -240,8 +242,14 @@ export function Summary(props: { context: Context; stats: Statistics; files?: nu
     const { files, stats, width } = props
     const counts = countsWidth(countLabels(stats, countsFormat))
     const caption = `${files === undefined ? "" : `${plural(files, "file")} · `}${plural(stats.operations, "edit")}`
-    const partial = stats.incomplete ? `Partial · ${stats.incomplete} incomplete` : ""
-    const short = stats.incomplete ? `Partial ${stats.incomplete}` : ""
+    const incomplete = stats.incomplete ? `Partial · ${stats.incomplete} incomplete` : ""
+    const rebuiltCounts = stats.reconstructedAdditions || stats.reconstructedDeletions
+      ? ` (+${stats.reconstructedAdditions}/-${stats.reconstructedDeletions})`
+      : ""
+    const rebuilt = stats.reconstructed ? `${stats.reconstructed} reconstructed${rebuiltCounts}` : ""
+    const partial = [incomplete, rebuilt].filter(Boolean).join(" · ")
+    const short = [stats.incomplete ? `Partial ${stats.incomplete}` : "", stats.reconstructed ? `${stats.reconstructed} reconstructed` : ""]
+      .filter(Boolean).join(" · ")
     const needed = caption.length + (counts ? counts + 2 : 0)
     if (needed + (partial ? partial.length + 2 : 0) <= width) return { caption, status: partial, counts, gap: 2 }
     if (needed + (short ? short.length + 2 : 0) <= width) return { caption, status: short, counts, gap: 2 }
@@ -287,6 +295,13 @@ export function HistoryStatus(props: HistoryProps & { history?: History; compact
       </Show>
       <Show when={!props.compact && props.history?.incomplete}>
         {(count) => <text fg={theme().text.muted}>{`Partial · ${count()} incomplete`}</text>}
+      </Show>
+      <Show when={!props.compact && props.history?.reconstructed}>
+        {(count) => <text fg={theme().text.muted}>{`${count()} reconstructed from session history${
+          props.history!.reconstructedAdditions || props.history!.reconstructedDeletions
+            ? ` (+${props.history!.reconstructedAdditions}/-${props.history!.reconstructedDeletions})`
+            : ""
+        }`}</text>}
       </Show>
       <Show when={!props.compact && staged()}>
         {(value) => <text fg={theme().text.muted}>{value()}</text>}

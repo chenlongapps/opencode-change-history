@@ -22,8 +22,10 @@ function recordMetadata(change: RecordedChange) {
     ? (unknown > 1 ? "Estimated additions · Some counts unknown" : "Estimated additions")
     : unknown === 2 ? "Counts unknown" : unknown ? "Some counts unknown" : ""
   let diff = ""
-  if (change.diffQuality === "partial") diff = "Partial preview"
+  if (change.noChanges) diff = change.diffQuality === "reconstructed" ? "Reconstructed · No Changes" : "No Changes"
+  else if (change.diffQuality === "partial") diff = "Partial preview"
   else if (change.diffQuality === "missing") diff = change.diff ? "Incomplete Diff" : "No Diff"
+  else if (change.diffQuality === "reconstructed") diff = "Reconstructed"
   else if (!hasHunks(change)) diff = "No textual Diff"
   else if (change.incomplete) diff = "Partial"
   return {
@@ -32,17 +34,20 @@ function recordMetadata(change: RecordedChange) {
       `${started ? "~" : ""}${time} ${turn}`, `${minutes} ${turn}`, minutes, turn,
     ],
     status: [kind, diff, counts].filter(Boolean).join(" · "),
-    shortStatus: [change.incomplete ? "Partial" : kind || (diff === "No textual Diff" ? "No hunks" : diff),
+    shortStatus: [change.incomplete ? "Partial" : kind || diff,
       unknown ? (estimated ? "Estimated" : "Unknown") : ""].filter(Boolean).join(" · "),
   }
 }
 
 function editStats(change: RecordedChange) {
+  const reconstructed = change.diffQuality === "reconstructed"
   return {
     operations: 1,
-    additions: change.additions ?? 0,
-    deletions: change.deletions ?? 0,
+    additions: reconstructed ? 0 : change.additions ?? 0,
+    deletions: reconstructed ? 0 : change.deletions ?? 0,
     estimatedAdditions: change.estimatedAdditions ?? 0,
+    reconstructedAdditions: reconstructed ? change.additions ?? 0 : 0,
+    reconstructedDeletions: reconstructed ? change.deletions ?? 0 : 0,
     unknownAdditions: Number(change.additions === undefined),
     unknownDeletions: Number(change.deletions === undefined),
   }
