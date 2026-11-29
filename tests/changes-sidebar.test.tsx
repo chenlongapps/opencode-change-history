@@ -65,6 +65,24 @@ async function sidebar(files: FileHistory[], width = 36, height = 24) {
   return { ...ui, rows, line, click, at, opened, setState, scroll }
 }
 
+test("shows the sidebar only while the session has recorded file changes", async () => {
+  await using ui = await sidebar([])
+  expect(ui.captureCharFrame().trim()).toBe("")
+
+  ui.setState({ status: "loading" })
+  await ui.flush()
+  expect(ui.captureCharFrame().trim()).toBe("")
+
+  ui.setState(ready([file("/work/a.ts", { additions: 2 })]))
+  await ui.flush()
+  expect(ui.rows()[0]).toMatch(/^Changes\s+1 file$/)
+  expect(ui.line("a.ts")).toContain("+2")
+
+  ui.setState(ready([]))
+  await ui.flush()
+  expect(ui.captureCharFrame().trim()).toBe("")
+})
+
 test("renders the compact tree, aligned count columns and distinct paths for same-named files", async () => {
   await using ui = await sidebar([
     file("/work/src/ui/deep/same.ts", { additions: 9 }),
@@ -91,6 +109,7 @@ test("renders the compact tree, aligned count columns and distinct paths for sam
   expect(ui.rows().indexOf(ui.line("Other files"))).toBeGreaterThan(ui.rows().indexOf(ui.line("README.md")))
   expect(ui.line("external/")).toMatch(/…\/.*external\/$/)
   expect(ui.line("View details ›")).toBe("View details ›")
+  expect(ui.rows().indexOf(ui.line("View details ›"))).toBe(ui.rows().indexOf(ui.line("write.ts")) + 1)
   expect(ui.captureCharFrame()).not.toMatch(/ctrl\+x|Full history/)
 
   await ui.click("│  └─ same.ts")

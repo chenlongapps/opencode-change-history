@@ -84,11 +84,11 @@ function SidebarRow(props: {
 
 export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => void }) {
   const theme = () => props.context.theme
-  const header = createHover()
-  const details = createHover()
   const ready = useHistory(() => props.state)
-  const history = () => ready()?.history
-  const [width, setWidth] = createSignal(0)
+  const history = () => {
+    const summary = ready()?.history
+    return summary?.files.length ? summary : undefined
+  }
   const [collapsed, setCollapsed] = createSignal(new Set<string>())
   const hierarchy = createMemo(() => {
     const value = ready()
@@ -124,54 +124,55 @@ export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => 
   }
 
   return (
-    // The host scrolls sidebar.content; this section contributes its full height.
-    <box width="100%" flexShrink={0} onSizeChange={function () { setWidth(this.width) }}>
-      <box flexDirection="row" justifyContent="space-between" columnGap={1}
-        backgroundColor={header.hovered() ? hoverBackground(theme()) : undefined}
-        onMouseOver={header.onMouseOver} onMouseOut={header.onMouseOut}
-        onMouseUp={leftClick(() => props.open())}>
-        <text wrapMode="none" truncate minWidth={0} selectable={false} fg={theme().text.base}><b>Changes</b></text>
-        <Show when={history()}>
-          {(summary) => <text wrapMode="none" truncate minWidth={0} selectable={false} fg={theme().text.muted}>
-            {plural(summary().files.length, "file")}
-          </text>}
-        </Show>
-      </box>
-      <Show when={history()?.files.length ? history() : undefined}>
-        {(summary) => (
-          <>
+    <Show when={history()}>
+      {(summary) => {
+        const header = createHover()
+        const details = createHover()
+        const [width, setWidth] = createSignal(0)
+        return (
+          // The host scrolls sidebar.content; this section contributes its full height.
+          <box width="100%" flexShrink={0} onSizeChange={function () { setWidth(this.width) }}>
+            <box flexDirection="row" justifyContent="space-between" columnGap={1}
+              backgroundColor={header.hovered() ? hoverBackground(theme()) : undefined}
+              onMouseOver={header.onMouseOver} onMouseOut={header.onMouseOut}
+              onMouseUp={leftClick(() => props.open())}>
+              <text wrapMode="none" truncate minWidth={0} selectable={false} fg={theme().text.base}><b>Changes</b></text>
+              <text wrapMode="none" truncate minWidth={0} selectable={false} fg={theme().text.muted}>
+                {plural(summary().files.length, "file")}
+              </text>
+            </box>
             <Totals context={props.context} stats={summary()} />
             <Ratio context={props.context} history={summary()} width={width()} />
-          </>
-        )}
-      </Show>
-      <HistoryStatus context={props.context} state={props.state} history={history()} />
-      <For each={ids()}>
-        {(id) => {
-          const initial = entries().get(id)!
-          const row = () => entries().get(id) ?? initial
-          const closed = () => {
-            const item = row()
-            return item.kind === "folder" && isCollapsed(item)
-          }
-          return (
-            <SidebarRow context={props.context} row={row()} collapsed={closed()} width={width()} columns={columns()}
-              stats={row().kind === "file" || closed() ? statistics().get(id) : undefined}
-              activate={() => {
-                const item = row()
-                if (item.kind === "folder") toggle(item)
-                else props.open(item.file.path)
-              }} />
-          )
-        }}
-      </For>
-      <box height={1} marginTop={1} flexShrink={0}
-        backgroundColor={details.hovered() ? hoverBackground(theme()) : undefined}
-        onMouseOver={details.onMouseOver} onMouseOut={details.onMouseOut}
-        onMouseUp={leftClick(() => props.open())}>
-        <text height={1} wrapMode="none" truncate selectable={false}
-          fg={details.hovered() ? hoverColor(theme()) : theme().text.muted}>View details ›</text>
-      </box>
-    </box>
+            <HistoryStatus context={props.context} state={props.state} history={summary()} />
+            <For each={ids()}>
+              {(id) => {
+                const initial = entries().get(id)!
+                const row = () => entries().get(id) ?? initial
+                const closed = () => {
+                  const item = row()
+                  return item.kind === "folder" && isCollapsed(item)
+                }
+                return (
+                  <SidebarRow context={props.context} row={row()} collapsed={closed()} width={width()} columns={columns()}
+                    stats={row().kind === "file" || closed() ? statistics().get(id) : undefined}
+                    activate={() => {
+                      const item = row()
+                      if (item.kind === "folder") toggle(item)
+                      else props.open(item.file.path)
+                    }} />
+                )
+              }}
+            </For>
+            <box height={1} flexShrink={0}
+              backgroundColor={details.hovered() ? hoverBackground(theme()) : undefined}
+              onMouseOver={details.onMouseOver} onMouseOut={details.onMouseOut}
+              onMouseUp={leftClick(() => props.open())}>
+              <text height={1} wrapMode="none" truncate selectable={false}
+                fg={details.hovered() ? hoverColor(theme()) : theme().text.muted}>View details ›</text>
+            </box>
+          </box>
+        )
+      }}
+    </Show>
   )
 }
