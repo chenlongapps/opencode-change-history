@@ -43,7 +43,7 @@ opencode plugin add opencode-change-history@latest
 ### Quick start
 
 1. **View changes:** Open or create a session and show the session sidebar. The **Changes** panel lists session totals and files with recorded changes.
-2. **Open history:** Select **View details ›**, enter `/changes`, choose **Session change history** in the command palette, or click a file in the sidebar to open its latest recorded edit. The shortcut is `<leader>` then `h` (`Ctrl+X` then `h` with the default Leader).
+2. **Open history:** Click the **Changes** header, enter `/changes`, choose **Session change history** in the command palette, or click a file in the sidebar to open its latest recorded edit. The shortcut is `<leader>` then `h` (`Ctrl+X` then `h` with the default Leader).
 3. **Explore edits:** Use `Tab` / `Shift+Tab` to change focus. In the file list, use the arrow keys, `Enter`, `v` (tree/list view) and `s` (sorting). In the timeline, click an edit or use `←` / `→` and `Home` / `End`. Use the arrow keys to pan the diff; `Page Up` / `Page Down` scroll the file list when it has focus, and the diff otherwise. Press `r` to refresh or `Esc` to close.
 
 For precise counting semantics and edge cases, see [Counting rules](#counting-rules), [Subagent history](#subagent-history) and [Known limitations](#known-limitations).

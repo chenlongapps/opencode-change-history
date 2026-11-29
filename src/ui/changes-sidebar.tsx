@@ -5,7 +5,7 @@ import { externalID, fileTree, sortFiles, visibleTree, type Folder, type Row } f
 import { createMotionClock, createRollingStats, createRollingValue, type MotionClock } from "./motion"
 import { FlashTween } from "./tween"
 import {
-  Counts, countColumns, countsWidth, createHover, HistoryStatus, hoverBackground, hoverColor, inline, leftClick, pathTail,
+  Counts, countColumns, countsWidth, createHover, HistoryStatus, hoverBackground, inline, leftClick, pathTail,
   plural, tint, Totals, useHistory,
   type Context, type CountColumns, type HistoryProps,
 } from "./presentation"
@@ -163,7 +163,6 @@ export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => 
     <Show when={history()}>
       {(summary) => {
         const header = createHover()
-        const details = createHover()
         const [width, setWidth] = createSignal(0)
         return (
           // The host scrolls sidebar.content; this section contributes its full height.
@@ -200,13 +199,6 @@ export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => 
                 )
               }}
             </For>
-            <box height={1} flexShrink={0}
-              backgroundColor={details.hovered() ? hoverBackground(theme()) : undefined}
-              onMouseOver={details.onMouseOver} onMouseOut={details.onMouseOut}
-              onMouseUp={leftClick(() => props.open())}>
-              <text height={1} wrapMode="none" truncate selectable={false}
-                fg={details.hovered() ? hoverColor(theme()) : theme().text.muted}>View details ›</text>
-            </box>
           </box>
         )
       }}

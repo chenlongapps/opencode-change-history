@@ -43,7 +43,7 @@ opencode plugin add opencode-change-history@latest
 ### 快速上手
 
 1. **查看变更：** 打开或创建会话，并显示会话侧边栏，即可在 **Changes** 面板查看累计统计和有变更记录的文件。
-2. **打开历史：** 点击 **View details ›**、输入 `/changes`、在命令面板选择 **Session change history**，或点击侧边栏文件直接打开它的最新修改记录。快捷键为 `<leader>` 后按 `h`（默认 Leader 为 `Ctrl+X`）。
+2. **打开历史：** 点击侧边栏的 **Changes** 标题、输入 `/changes`、在命令面板选择 **Session change history**，或点击侧边栏文件直接打开它的最新修改记录。快捷键为 `<leader>` 后按 `h`（默认 Leader 为 `Ctrl+X`）。
 3. **浏览修改：** 使用 `Tab` / `Shift+Tab` 切换焦点。在文件列表中使用方向键、`Enter`、`v`（树形／平铺视图）和 `s`（排序）。在时间线中点击修改记录，或用 `←` / `→` 和 `Home` / `End`。用方向键滚动 Diff；文件列表有焦点时，`Page Up` / `Page Down` 滚动列表，否则滚动 Diff。按 `r` 刷新，按 `Esc` 关闭弹窗。
 
 精确统计口径与边界情况见下文的[变更统计规则](#变更统计规则)、[子代理变更历史](#子代理变更历史)和[已知限制](#已知限制)。

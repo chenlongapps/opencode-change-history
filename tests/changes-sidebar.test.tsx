@@ -130,39 +130,29 @@ test("renders the compact tree, aligned count columns and distinct paths for sam
   expect(ui.line("-17").length).toBe(ui.line("README.md").length)
   expect(ui.rows().indexOf(ui.line("Other files"))).toBeGreaterThan(ui.rows().indexOf(ui.line("README.md")))
   expect(ui.line("external/")).toMatch(/…\/.*external\/$/)
-  expect(ui.line("View details ›")).toBe("View details ›")
-  expect(ui.rows().indexOf(ui.line("View details ›"))).toBe(ui.rows().indexOf(ui.line("write.ts")) + 1)
+  expect(ui.rows().filter(Boolean).at(-1)).toBe(ui.line("write.ts"))
   expect(ui.captureCharFrame()).not.toMatch(/ctrl\+x|Full history/)
 
   await ui.click("│  └─ same.ts")
   await ui.click("   └─ same.ts")
   await ui.click("write.ts")
-  await ui.click("View details ›")
   expect(ui.opened).toEqual([
     "/work/src/core/same.ts", "/work/src/ui/deep/same.ts",
-    "/work-backup/very/long/recognizable/external/write.ts", undefined,
+    "/work-backup/very/long/recognizable/external/write.ts",
   ])
 })
 
-test("hover highlights the clickable header and View details row", async () => {
+test("hover highlights the clickable header", async () => {
   await using ui = await sidebar([file("/work/a.ts", { additions: 2 })])
-  const details = ui.rows().findIndex((row) => row.includes("View details ›"))
-  expect(details).toBeGreaterThan(0)
   expect(ui.at(1, 0)?.bg).not.toEqual(border)
-  expect(ui.at(1, details)?.bg).not.toEqual(border)
 
   await ui.mockMouse.moveTo(1, 0)
   await ui.flush()
   expect(ui.at(1, 0)?.bg).toEqual(border)
 
-  await ui.mockMouse.moveTo(1, details)
+  await ui.mockMouse.moveTo(1, 1)
   await ui.flush()
-  expect(ui.at(1, details)?.bg).toEqual(border)
   expect(ui.at(1, 0)?.bg).not.toEqual(border)
-
-  await ui.mockMouse.moveTo(1, details + 1)
-  await ui.flush()
-  expect(ui.at(1, details)?.bg).not.toEqual(border)
 })
 
 test("directory collapse aggregates descendants and survives a refresh that splits a compacted path", async () => {
@@ -265,7 +255,6 @@ test("a narrow, short sidebar scrolls to every file without clipping Unicode gra
   expect(ui.line("127-")).toMatch(/…127-👩‍💻e\u0301\.ts\s+\+12\s+-9$/)
   await ui.click("127-")
   expect(ui.opened).toEqual([files.at(-1)?.path])
-  expect(ui.line("View details ›")).toBe("View details ›")
   expect(ui.captureCharFrame()).not.toContain("more files")
 })
 
@@ -388,7 +377,7 @@ test("sidebar clicks and the registered leader command open the existing history
   expect(selected).toContain("Change history")
   expect(selected).not.toContain("5000")
   clear()
-  await click("View details ›")
+  await click("Changes")
   const full = await ui.waitForFrame((text) => text.includes("5000") && text.includes("2 files"))
   expect(full).toContain("Change history")
   clear()
