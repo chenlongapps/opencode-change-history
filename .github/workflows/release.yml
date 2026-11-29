@@ -1,89 +1,188 @@
 name: Release
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
-    paths: [package.json]
+  push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      ci_run_id:
+        description: Successful main CI run ID for the commit to release
+        required: true
+        type: string
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
-  group: npm-release
+  # Ineligible upstream runs must not occupy the publishing queue.
+  group: >-
+    ${{ github.event_name == 'workflow_run' &&
+      (github.event.workflow_run.event != 'push' ||
+       github.event.workflow_run.conclusion != 'success' ||
+       github.event.workflow_run.head_repository.id != github.event.repository.id) &&
+      format('skip-release-{0}', github.run_id) || 'npm-release' }}
   queue: max
 
 jobs:
   prepare:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.ref == 'refs/heads/main' &&
+       github.event.workflow.path == '.github/workflows/ci.yml' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.repository.id == github.event.repository.id &&
+       github.event.workflow_run.head_repository.id == github.event.repository.id &&
+       github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
     outputs:
-      tag: ${{ steps.release.outputs.tag }}
+      tag: ${{ steps.source.outputs.tag }}
+      commit: ${{ steps.source.outputs.commit }}
+      run_id: ${{ steps.source.outputs.run_id }}
+      artifact_id: ${{ steps.source.outputs.artifact_id }}
+      digest: ${{ steps.source.outputs.digest }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: github.ref_type == 'branch'
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Detect release version
-        id: release
-        shell: bash
+      - name: Select the verified package from main CI
+        id: source
         env:
-          BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          REPO_ID: ${{ github.repository_id }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id || inputs.ci_run_id }}
+          CI_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          fail() { echo "$*" >&2; exit 1; }
+          require_main_commit() {
+            local status
+            status=$(gh api "$api/compare/$1...main?per_page=1" --jq .status)
+            [[ "$status" == identical || "$status" == ahead ]] || fail "$1 is not on main."
+          }
+          tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          api="repos/$GITHUB_REPOSITORY"
+          workflow="$api/actions/workflows/ci.yml"
+          workflow_id=$(gh api "$workflow" --jq .id)
+
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$GITHUB_REF_NAME" =~ $tag_pattern ]] || fail "Invalid npm release tag: $GITHUB_REF_NAME"
+            # The commits API resolves annotated and lightweight tags to a commit.
+            CI_SHA=$(gh api "$api/commits/$GITHUB_REF" --jq .sha)
+            [[ "$GITHUB_SHA" == "$CI_SHA" ]] || fail "$GITHUB_REF has moved since the tag push."
+            require_main_commit "$CI_SHA"
+
+            # Allow a tag pushed alongside main to wait for that exact commit's CI.
+            for ((poll=0; poll<60; poll++)); do
+              run=$(gh api "$workflow/runs" -X GET -f branch=main -f event=push \
+                -f head_sha="$CI_SHA" -F per_page=1 --jq '.workflow_runs[0]')
+              if jq -e '.status == "completed"' <<< "$run" >/dev/null; then
+                break
+              fi
+              sleep 10
+            done
+            [[ -n "$run" && "$run" != null ]] || fail "No main CI run for $CI_SHA."
+            CI_RUN_ID=$(jq -er '.id' <<< "$run")
+          else
+            [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ ]] || fail "Expected a numeric CI run ID."
+            run_endpoint="$api/actions/runs/$CI_RUN_ID"
+            if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+              [[ "$CI_ATTEMPT" =~ ^[1-9][0-9]*$ && "$CI_SHA" =~ ^[a-f0-9]{40}$ ]] ||
+                fail "Invalid CI attempt or commit in workflow_run payload."
+              run_endpoint+="/attempts/$CI_ATTEMPT"
+            fi
+            run=$(gh api "$run_endpoint")
+          fi
+
+          jq -e --argjson workflow "$workflow_id" --argjson repo "$REPO_ID" \
+            --argjson id "$CI_RUN_ID" --arg sha "$CI_SHA" --arg attempt "$CI_ATTEMPT" '
+              .id == $id and .workflow_id == $workflow and .path == ".github/workflows/ci.yml" and
+              .repository.id == $repo and .head_repository.id == $repo and
+              .event == "push" and .head_branch == "main" and
+              .status == "completed" and .conclusion == "success" and
+              (.head_sha | test("^[a-f0-9]{40}$")) and ($sha == "" or .head_sha == $sha) and
+              ($attempt == "" or (.run_attempt | tostring) == $attempt)
+            ' <<< "$run" >/dev/null || fail "CI run $CI_RUN_ID is not successful main push CI for this commit."
+          commit=$(jq -er '.head_sha' <<< "$run")
+          attempt=$(jq -er '.run_attempt' <<< "$run")
+
+          # Artifact IDs are immutable. Only accept the artifact from this CI attempt.
+          pattern="^npm-package-$attempt-(auto|manual)-[a-f0-9]{64}$"
+          artifact=$(gh api --paginate "$api/actions/runs/$CI_RUN_ID/artifacts?per_page=100" |
+            jq -ces --arg pattern "$pattern" --argjson run "$CI_RUN_ID" \
+              --argjson repo "$REPO_ID" --arg commit "$commit" '
+                [.[] | .artifacts[] | select(
+                  (.name | test($pattern)) and .expired == false and
+                  (.digest | test("^sha256:[a-f0-9]{64}$")) and
+                  .workflow_run.id == $run and .workflow_run.repository_id == $repo and
+                  .workflow_run.head_repository_id == $repo and
+                  .workflow_run.head_branch == "main" and .workflow_run.head_sha == $commit
+                )] | if length == 1 then .[0] else error("Expected one live verified CI artifact") end
+              ')
+          name=$(jq -er '.name' <<< "$artifact")
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run && "$name" == "npm-package-$attempt-manual-"* ]]; then
+            echo "The package version did not change; no release requested."
             exit 0
           fi
 
-          if [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
-            echo "No earlier main commit to compare; skipping publication."
-            exit 0
+          if [[ "$GITHUB_EVENT_NAME" != push ]]; then
+            require_main_commit "$commit"
+          fi
+          version=$(gh api "$api/contents/package.json?ref=$commit" |
+            jq -er '.content | gsub("\\s"; "") | @base64d | fromjson |
+              select(.name == "opencode-change-history") | .version')
+          tag="v$version"
+          [[ "$tag" =~ $tag_pattern ]] || fail "Invalid npm package version: $version"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            fail "Expected tag $tag for $commit, got $GITHUB_REF_NAME."
           fi
 
-          read_version='JSON.parse(require("node:fs").readFileSync(0, "utf8")).version'
-          previous=$(git show "$BEFORE_SHA:package.json" | node -p "$read_version")
-          version=$(node -p "$read_version" < package.json)
-          if [[ "$version" == "$previous" ]]; then
-            echo "Package version is still $version; skipping publication."
-            exit 0
-          fi
-
-          git check-ref-format "refs/tags/v$version"
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
-
-  verify:
-    needs: prepare
-    if: needs.prepare.outputs.tag != ''
-    permissions:
-      contents: read
-    uses: ./.github/workflows/ci.yml
-    with:
-      release_tag: ${{ needs.prepare.outputs.tag }}
+          artifact_id=$(jq -er '.id' <<< "$artifact")
+          {
+            echo "tag=$tag"
+            echo "commit=$commit"
+            echo "run_id=$CI_RUN_ID"
+            echo "artifact_id=$artifact_id"
+            echo "digest=${name##*-}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Using CI run $CI_RUN_ID (attempt $attempt), commit $commit, artifact $artifact_id for $tag."
 
   tag:
-    needs: [prepare, verify]
+    needs: prepare
+    if: needs.prepare.outputs.tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - name: Create or verify release tag
-        if: github.ref_type == 'branch'
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ needs.prepare.outputs.tag }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
+          api="repos/$GITHUB_REPOSITORY"
           ref="refs/tags/$TAG_NAME"
-          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG_NAME" --jq '.[].ref')
+          refs=$(gh api "$api/git/matching-refs/tags/$TAG_NAME" --jq '.[].ref')
           if ! grep -Fxq "$ref" <<< "$refs"; then
-            gh api --method POST "repos/$GH_REPO/git/refs" --silent \
-              -f ref="$ref" -f sha="$GITHUB_SHA"
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              echo "Requested tag $TAG_NAME disappeared." >&2
+              exit 1
+            fi
+            gh api --method POST "$api/git/refs" --silent -f ref="$ref" -f sha="$COMMIT"
           fi
-
-          tag_sha=$(gh api "repos/$GH_REPO/commits/$ref" --jq .sha)
-          if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
-            echo "Tag $TAG_NAME points to $tag_sha, expected $GITHUB_SHA." >&2
+          tag_sha=$(gh api "$api/commits/$ref" --jq .sha)
+          if [[ "$tag_sha" != "$COMMIT" ]]; then
+            echo "Tag $TAG_NAME points to $tag_sha, expected $COMMIT." >&2
             exit 1
           fi
 
@@ -91,6 +190,8 @@ jobs:
     needs: [prepare, tag]
     runs-on: ubuntu-latest
     permissions:
+      actions: read
+      contents: read
       id-token: write
     steps:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -99,32 +200,78 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: npm-package
-          path: packages
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.prepare.outputs.run_id }}
+          artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
+          path: ${{ runner.temp }}/npm-package
+          digest-mismatch: error
       - name: Publish verified archive to npm
         env:
+          GH_TOKEN: ${{ github.token }}
           NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+          PACKAGE_NAME: opencode-change-history
           TAG_NAME: ${{ needs.prepare.outputs.tag }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          DIGEST: ${{ needs.prepare.outputs.digest }}
         run: |
+          archive="$RUNNER_TEMP/npm-package/npm-package.tgz"
+          printf '%s  %s\n' "$DIGEST" "$archive" | sha256sum --check -
           version="${TAG_NAME#v}"
-          spec="opencode-change-history@$version"
-          if result=$(npm view "$spec" version --json --prefer-online); then
-            if [[ "$(jq -r . <<< "$result")" != "$version" ]]; then
-              echo "Unexpected response for $spec: $result" >&2
-              exit 1
-            fi
-            echo "$spec is already published; skipping npm publish."
-            exit 0
-          elif [[ "$(jq -r '.error.code' <<< "$result")" != E404 ]]; then
-            echo "Could not determine whether $spec is published: $result" >&2
-            exit 1
-          fi
+          tar -xOzf "$archive" package/package.json |
+            jq -e --arg version "$version" --arg name "$PACKAGE_NAME" \
+              '.name == $name and .version == $version' >/dev/null
 
           dist_tag=latest
-          if [[ "${version%%+*}" == *-* ]]; then
+          if [[ "$version" == *-* ]]; then
             dist_tag=next
           fi
-          npm publish "./packages/opencode-change-history-$version.tgz" --tag "$dist_tag"
+          metadata="$RUNNER_TEMP/npm-metadata.json"
+          status=$(curl --silent --show-error --retry 3 --max-time 30 --output "$metadata" --write-out '%{http_code}' \
+            --header 'Accept: application/vnd.npm.install-v1+json' --header 'Cache-Control: no-cache' \
+            "$NPM_CONFIG_REGISTRY$PACKAGE_NAME")
+          case "$status" in
+            200) ;;
+            404) jq -n --arg name "$PACKAGE_NAME" '{name: $name, versions: {}, "dist-tags": {}}' > "$metadata" ;;
+            *) echo "Could not read npm package metadata (HTTP $status)." >&2; exit 1 ;;
+          esac
+
+          # Use the SemVer implementation bundled with npm; no dependency install.
+          semver_path="$(dirname "$(realpath "$(command -v npm)")")/../node_modules/semver"
+          decision=$(node --input-type=commonjs - "$archive" "$metadata" "$version" "$dist_tag" "$semver_path" <<'NODE'
+          const assert = require("node:assert/strict")
+          const { createHash } = require("node:crypto")
+          const { readFileSync } = require("node:fs")
+          const [archive, metadata, version, tag, semverPath] = process.argv.slice(2)
+          const semver = require(semverPath)
+          const pkg = JSON.parse(readFileSync(metadata, "utf8"))
+          assert.equal(semver.valid(version), version, "Expected a canonical npm version")
+          assert.equal(pkg.name, process.env.PACKAGE_NAME)
+          assert(pkg.versions && pkg["dist-tags"], "Missing npm version or dist-tag metadata")
+
+          const published = pkg.versions[version]
+          if (published) {
+            const integrity = "sha512-" + createHash("sha512").update(readFileSync(archive)).digest("base64")
+            assert.equal(published.dist.integrity, integrity, "Published version differs from the CI archive")
+            console.log("skip")
+          } else {
+            const current = pkg["dist-tags"][tag]
+            assert(current === undefined || semver.gt(version, current),
+              `Refusing to move npm ${tag} from ${current} to ${version}`)
+            console.log("publish")
+          }
+          NODE
+          )
+
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG_NAME" --jq .sha)
+          if [[ "$tag_sha" != "$COMMIT" ]]; then
+            echo "Tag $TAG_NAME points to $tag_sha, expected $COMMIT." >&2
+            exit 1
+          fi
+          case "$decision" in
+            skip) echo "$PACKAGE_NAME@$version is already published with the verified bytes." ;;
+            publish) npm publish "$archive" --tag "$dist_tag" --registry "$NPM_CONFIG_REGISTRY" --access public --ignore-scripts ;;
+            *) echo "Unexpected publish decision: $decision" >&2; exit 1 ;;
+          esac
 
   github-release:
     needs: [prepare, publish]
@@ -135,9 +282,15 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG_NAME: ${{ needs.prepare.outputs.tag }}
+      COMMIT: ${{ needs.prepare.outputs.commit }}
     steps:
       - name: Create GitHub Release
         run: |
+          tag_sha=$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG_NAME" --jq .sha)
+          if [[ "$tag_sha" != "$COMMIT" ]]; then
+            echo "Tag $TAG_NAME points to $tag_sha, expected $COMMIT." >&2
+            exit 1
+          fi
           if draft=$(gh release view "$TAG_NAME" --json isDraft --jq .isDraft 2>/dev/null); then
             if [[ "$draft" == true ]]; then
               echo "A draft GitHub Release for $TAG_NAME already exists; review it before publishing." >&2
@@ -147,7 +300,7 @@ jobs:
             exit 0
           fi
           flags=()
-          if [[ "${TAG_NAME%%+*}" == *-* ]]; then
+          if [[ "$TAG_NAME" == *-* ]]; then
             flags+=(--prerelease)
           fi
           gh release create "$TAG_NAME" --verify-tag --generate-notes "${flags[@]}"

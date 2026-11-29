@@ -7,8 +7,8 @@
  *   bun run release 0.2.0-rc.1
  *   bun run release --dry-run minor
  *
- * Only edits files. The release workflow tags and publishes after the version
- * change reaches main.
+ * Only edits files. After the version change reaches main, CI verifies the
+ * archive and the release workflow tags and publishes it.
  */
 import { readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
@@ -240,7 +240,7 @@ export async function run(argv: string[]): Promise<number> {
     console.log(
       `\nNext:\n  git add package.json ${CHANGELOGS.join(" ")}\n` +
         `  git commit -m "chore: release ${version}"\n  git push\n\n` +
-        `Pushing to main tags v${version}, verifies the package and publishes it to npm.`,
+        `After you push to main, CI verifies the archive before Release tags v${version} and publishes to npm.`,
     )
     return 0
   } catch (error) {

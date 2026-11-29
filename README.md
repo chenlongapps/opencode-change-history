@@ -146,6 +146,24 @@ OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/absolute/path/to/opencode-change-hist
 
 The parser in `src/core/` processes session messages and tool results without importing the SDK or the TUI runtime. `src/session-history.ts` connects it to the SDK, and `src/tui.tsx` registers the sidebar and dialog command. See the [OpenCode TUI plugin guide](https://opencode.ai/docs/build/plugins/cli) and the [changelog](./CHANGELOG.md).
 
+## Releasing
+
+Run `bun run release [major|minor|patch|<version>]` to update `package.json` and both changelogs. Use `--dry-run` to preview the change. When the version change reaches `main`, CI installs dependencies, runs the tests and type check, and checks the contents of the npm archive. Release runs after CI succeeds, tags that exact commit as `v<version>`, publishes the archived bytes with npm Trusted Publishing, and creates a GitHub Release. Stable releases use `latest`; prereleases use `next`.
+
+CI also checks pull requests. Only successful `main` push runs store a publishable archive. A successful `main` push that leaves the version unchanged only makes its archive available for a manual release.
+
+To release by tag, choose a commit with a successful `main` push CI run and an available artifact. Push `v<version>` pointing at that commit, where `<version>` is the version in its `package.json`.
+
+### Recover a failed release
+
+If the Release run is still available, you can use **Re-run failed jobs**. To start a fresh Release run without changing the version:
+
+1. Find the successful **CI** run for the original `main` commit. Copy the run ID from the end of its run URL.
+2. Under **Actions → Release → Run workflow**, select **main** and enter that ID. With the GitHub CLI, use `gh workflow run release.yml --ref main -f ci_run_id=<run-id>`.
+3. Release reuses the original CI artifact. It keeps an existing tag only if it points to the same commit, skips npm publication only if the registry has the same archive bytes, and creates the GitHub Release if it is missing.
+
+If CI failed, resolve that failure before retrying the release. If the CI artifact expired or was deleted, Release stops; it cannot substitute a rebuilt archive. Recovery requires an archive produced by the current CI workflow and is available within the repository's artifact retention window. A conflicting tag, an existing GitHub draft, or an unpublished version that would move `latest` or `next` backwards also stops the release.
+
 ## License
 
 [MIT](./LICENSE)

@@ -146,6 +146,24 @@ OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/absolute/path/to/opencode-change-hist
 
 `src/core/` 的解析器处理会话消息和工具结果，不导入 SDK 或 TUI 运行时。`src/session-history.ts` 接入 SDK，`src/tui.tsx` 注册侧边栏和弹窗命令。参阅 [OpenCode TUI 插件开发文档](https://opencode.ai/docs/build/plugins/cli)和[变更日志](./CHANGELOG.zh-CN.md)。
 
+## 发布
+
+运行 `bun run release [major|minor|patch|<version>]` 更新 `package.json` 和两份变更日志，使用 `--dry-run` 预览改动。版本变更进入 `main` 后，CI 安装依赖、运行测试和类型检查，并检查 npm 压缩包的内容。CI 成功后，Release 为同一个提交创建 `v<version>` 标签，通过 npm Trusted Publishing 发布 CI 验证过的原始压缩包，再创建 GitHub Release。稳定版使用 `latest`，预发布版使用 `next`。
+
+CI 也会验证 Pull Request，但只有 `main` 推送触发且成功的 CI 运行会保留可发布的压缩包。如果推送没有改变版本，压缩包只供手动发布使用。
+
+如需通过 Git 标签发布，请选择已通过 `main` 推送 CI 且产物仍可用的提交，推送指向该提交的 `v<version>` 标签。`<version>` 必须和该提交的 `package.json` 一致。
+
+### 恢复失败的发布
+
+如果原来的 Release 运行仍可用，可以选择 **Re-run failed jobs**。也可以在不改变版本的情况下启动一次新的 Release：
+
+1. 找到原始 `main` 提交对应的成功 **CI** 运行，从页面 URL 末尾复制运行 ID。
+2. 打开 **Actions → Release → Run workflow**，选择 **main**，填入该 ID。也可以运行 `gh workflow run release.yml --ref main -f ci_run_id=<run-id>`。
+3. Release 会复用原始 CI 产物。已有标签须指向同一个提交；只有 npm 上的同版本压缩包字节完全一致时才会跳过发布；如果 GitHub Release 缺失，则会创建。
+
+如果 CI 失败，请先解决 CI 问题再重试。如果 CI 产物已经过期或被删除，Release 会停止，不会使用重新打包的文件。恢复发布需要当前 CI 工作流生成的压缩包，并且必须在仓库的产物保留期限内进行。标签冲突、已存在 GitHub Release 草稿，或发布会让 `latest` 或 `next` 回退到较旧的版本时，Release 也会停止。
+
 ## 许可证
 
 [MIT](./LICENSE)

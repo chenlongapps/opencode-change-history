@@ -2,16 +2,15 @@ name: CI
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
-  workflow_call:
-    inputs:
-      release_tag:
-        description: Tag for the verified npm archive
-        type: string
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   verify:
@@ -24,16 +23,6 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Verify release tag
-        if: inputs.release_tag != '' || github.ref_type == 'tag'
-        env:
-          TAG_NAME: ${{ inputs.release_tag || github.ref_name }}
-        run: |
-          version=$(node -p 'require("./package.json").version')
-          if [[ "$TAG_NAME" != "v$version" ]]; then
-            echo "Expected release tag v$version, got $TAG_NAME" >&2
-            exit 1
-          fi
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.4.2'
@@ -41,15 +30,33 @@ jobs:
       - run: bun test
       - run: bun run check
       - name: Verify npm archive
-        id: pack
         run: |
           archive="$RUNNER_TEMP/$(npm pack --pack-destination "$RUNNER_TEMP")"
           node scripts/check-package.mjs "$archive"
-          echo "path=$archive" >> "$GITHUB_OUTPUT"
+          mv -- "$archive" "$RUNNER_TEMP/npm-package.tgz"
+      - name: Identify the release artifact
+        id: package
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          kind=manual
+          if [[ "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            previous=$(gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$BEFORE_SHA" |
+              jq -er '.content | gsub("\\s"; "") | @base64d | fromjson | .version')
+            version=$(node -p 'require("./package.json").version')
+            if [[ "$version" != "$previous" ]]; then
+              kind=auto
+            fi
+          fi
+
+          read -r digest _ < <(sha256sum "$RUNNER_TEMP/npm-package.tgz")
+          echo "name=npm-package-$GITHUB_RUN_ATTEMPT-$kind-$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: inputs.release_tag != '' || github.ref_type == 'tag'
+        if: steps.package.outputs.name != ''
         with:
-          name: npm-package
-          path: ${{ steps.pack.outputs.path }}
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ runner.temp }}/npm-package.tgz
+          compression-level: 0
           if-no-files-found: error
-          overwrite: true
