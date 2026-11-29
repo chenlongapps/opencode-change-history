@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-11-30
+
+### Added
+
+- A plugin preview and quick-start guide in both READMEs, with installation and navigation instructions for OpenCode 2.
+- Manual release and recovery from a successful `main` CI run. A `v<version>` tag push can also publish if the tagged commit has a verified CI archive and its package version matches the tag.
+
+### Changed
+
+- Open the full history by clicking the **Changes** sidebar header. The separate **View details ›** row has been removed; clicking a file still opens its latest recorded edit.
+- CI runs on pull requests and pushes to `main`. A version bump on `main` triggers release after CI succeeds: Release tags the exact commit and publishes the same npm archive that CI verified.
+- Release checks the archive checksum before publishing. A retry skips npm publication only if the published bytes match the verified archive, and publishing an older version cannot move `latest` or `next` backward.
+
 ## [0.1.3] - 2026-11-30
 
 ### Added
@@ -102,7 +115,8 @@ Initial public release for OpenCode CLI v2.4.2.
 - Some writes have no recorded diff. Creation estimates are shown separately from confirmed counts.
 - OpenCode V1 cannot load the plugin, and the package provides no Desktop or web UI.
 
-[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.4
 [0.1.3]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.3
 [0.1.2]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.2
 [0.1.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.0

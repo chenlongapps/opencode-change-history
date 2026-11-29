@@ -9,6 +9,19 @@
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-11-30
+
+### 新增
+
+- 中英文 README 增加插件预览和快速上手指南，介绍如何在 OpenCode 2 中安装插件和浏览历史。
+- 支持通过成功的 `main` CI 运行手动发布或恢复发布。推送 `v<version>` 标签也可触发发布，前提是该标签指向的提交有经过 CI 校验的压缩包，且包版本与标签一致。
+
+### 变更
+
+- 点击侧边栏的 **Changes** 标题即可打开完整历史。移除了单独的 **View details ›** 入口；点击文件仍会打开它的最新修改记录。
+- CI 在 Pull Request 和推送到 `main` 时运行。`main` 上的版本变更会在 CI 成功后触发发布：Release 为同一个提交打标签，并发布 CI 校验过的原始 npm 压缩包。
+- 发布前校验压缩包的校验和。重试时，只有 npm 上已发布的同版本压缩包与校验过的压缩包完全一致，才会跳过 npm 发布；发布旧版本也不会让 `latest` 或 `next` 回退。
+
 ## [0.1.3] - 2026-11-30
 
 ### 新增
@@ -102,7 +115,8 @@
 - 部分写入没有记录 Diff，创建估算与确认行数分开显示。
 - OpenCode V1 无法加载本插件，本包不提供桌面端或网页端界面。
 
-[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.4
 [0.1.3]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.3
 [0.1.2]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.2
 [0.1.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.0
