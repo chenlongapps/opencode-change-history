@@ -1,35 +1,56 @@
-# OpenCode Change History
+<h1 align="center">OpenCode Change History</h1>
 
-[English](./README.md) · 简体中文
+<p align="center">在 OpenCode 终端中查看当前会话记录的文件变更、修改历史与 Diff。</p>
 
-查看 [OpenCode](https://opencode.ai/) 当前终端会话中已记录的文件变更，包括逐文件统计、修改历史和 Diff。
+<p align="center">
+  <a href="https://www.npmjs.com/package/opencode-change-history"><img alt="npm 版本" src="https://img.shields.io/npm/v/opencode-change-history?style=flat-square&logo=npm" /></a>
+  <a href="https://www.npmjs.com/package/opencode-change-history"><img alt="npm 月下载量" src="https://img.shields.io/npm/dm/opencode-change-history?style=flat-square" /></a>
+  <a href="https://opencode.ai/"><img alt="OpenCode 2" src="https://img.shields.io/badge/OpenCode-2-5A67D8?style=flat-square" /></a>
+  <a href="https://github.com/chenlongapps/opencode-change-history/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/chenlongapps/opencode-change-history/ci.yml?style=flat-square&branch=main&label=ci" /></a>
+  <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-yellow?style=flat-square" /></a>
+</p>
 
-**No Git. No Snapshots. No Extra Storage.** 变更历史根据 OpenCode 已有的会话记录在内存中生成，也适用于非 Git 项目。
+<p align="center">
+  <a href="./README.md">English</a> |
+  <strong>简体中文</strong>
+</p>
 
-## 核心特性
+[![OpenCode Change History 插件预览](https://raw.githubusercontent.com/chenlongapps/opencode-change-history/main/docs/assets/opencode-change-history-preview.webp)](https://www.npmjs.com/package/opencode-change-history)
 
-- **Changes** 侧边栏展示累计行数、增删行比例和可折叠的文件树；统计数字滚动更新，刚变更的文件会短暂高亮。
-- **Change history** 弹窗展示逐文件时间线、原生统一格式 Diff、精确的完整写入量、重建的 edit/patch Diff、子代理任务变更，以及有明确标记的局部预览。
-- 随 OpenCode 记录工具结果而更新，支持手动刷新，以及暂存撤销、重做和提交撤销。
-- 支持 OpenCode V2 原生工具结果，以及迁移到 V2 后可识别的 V1 工具记录。
+### 安装
 
-## 界面展示
-
-| 位置 | 展示内容 |
-| --- | --- |
-| 会话侧边栏 → **Changes** | 会话累计统计和有变更记录的文件。会话目录外的文件归入 **Other files**。 |
-| 宽终端中的 **Change history** | 左侧是文件列表，右侧是所选文件的编号时间线和 Diff。可拖动分隔线调整列表宽度。 |
-| 窄终端中的 **Change history** | 每次显示一个区域。打开文件查看时间线和 Diff，再通过 **‹ Files** 返回。 |
-
-## 从 npm 安装
-
-请使用本版本的兼容目标 **OpenCode CLI v2.4.2**。运行以下命令安装：
+需要 **OpenCode 2**。运行以下命令安装：
 
 ```sh
 opencode plugin add opencode-change-history@latest
 ```
 
-也可以在 `~/.config/opencode/cli.json`（或 `$XDG_CONFIG_HOME/opencode/cli.json`）中加入同一配置项，保留已有设置：
+### 项目简介
+
+**OpenCode Change History** 展示 OpenCode 当前终端会话中已记录的文件操作，包括逐文件统计、修改时间线和 Diff。
+
+**无需 Git、快照或额外存储。** 插件根据 OpenCode 已有的会话记录在内存中生成历史，也适用于非 Git 项目。
+
+### 主要特点
+
+- **Changes 侧边栏：** 查看累计写入／移除行数、增删比例和可折叠文件树。新变更到达时统计随之更新，刚修改的文件会短暂高亮。
+- **逐文件修改历史：** 浏览编号时间线、原生统一格式 Diff、完整写入量、重建的 edit/patch Diff、子代理变更及明确标记的局部预览。
+- **会话同步：** 随 OpenCode 记录工具结果而更新；支持手动刷新、暂存撤销、重做和提交撤销。
+- **OpenCode V2：** 读取 V2 原生工具结果，以及迁移到 V2 后可识别的 V1 工具记录。
+
+---
+
+### 快速上手
+
+1. **查看变更：** 打开或创建会话，并显示会话侧边栏，即可在 **Changes** 面板查看累计统计和有变更记录的文件。
+2. **打开历史：** 点击 **View details ›**、输入 `/changes`、在命令面板选择 **Session change history**，或点击侧边栏文件直接打开它的最新修改记录。快捷键为 `<leader>` 后按 `h`（默认 Leader 为 `Ctrl+X`）。
+3. **浏览修改：** 使用 `Tab` / `Shift+Tab` 切换焦点。在文件列表中使用方向键、`Enter`、`v`（树形／平铺视图）和 `s`（排序）。在时间线中点击修改记录，或用 `←` / `→` 和 `Home` / `End`。用方向键滚动 Diff；文件列表有焦点时，`Page Up` / `Page Down` 滚动列表，否则滚动 Diff。按 `r` 刷新，按 `Esc` 关闭弹窗。
+
+精确统计口径与边界情况见下文的[变更统计规则](#变更统计规则)、[子代理变更历史](#子代理变更历史)和[已知限制](#已知限制)。
+
+### 其他安装方式
+
+也可直接将这个纯 TUI 插件加入 `~/.config/opencode/cli.json`（或 `$XDG_CONFIG_HOME/opencode/cli.json`）的 `plugins`，并保留已有设置：
 
 ```json
 {
@@ -37,22 +58,24 @@ opencode plugin add opencode-change-history@latest
 }
 ```
 
-OpenCode 会安装 npm 包并加载它的 `./tui` TSX 入口。这是一个纯 TUI 插件，应配置在 `cli.json` 中。无需全局安装 npm 包、启动额外服务或执行构建。OpenCode 会监听 `cli.json`，需要时可用 `/reload` 强制重新加载。
+OpenCode 会安装 npm 包并加载它的 `./tui` TSX 入口。无需全局安装 npm 包、启动额外服务或执行构建。OpenCode 会监听 `cli.json`，需要时可用 `/reload` 强制重新加载。
 
-## 使用方法
+### 界面展示
 
-1. 打开或创建会话，显示会话侧边栏即可看到 **Changes**。
-2. 点击 **View details ›**、输入 `/changes`，或在命令面板选择 **Session change history**。快捷键为 `<leader>` 后按 `h`（默认 Leader 为 `Ctrl+X`）。点击侧边栏里的文件可直接打开它的最新修改记录。
-3. 使用 `Tab` / `Shift+Tab` 切换焦点。在文件列表中用方向键浏览、`Enter` 打开文件、`v` 切换树形／平铺视图、`s` 切换排序。在时间线中点击编号，或用 `←` / `→` 和 `Home` / `End` 切换记录。在 Diff 中用方向键滚动。`Page Up` / `Page Down` 在文件列表有焦点时滚动列表，其他情况下滚动 Diff。按 `r` 刷新，按 `Esc` 关闭弹窗。
+| 位置 | 展示内容 |
+| --- | --- |
+| 会话侧边栏 → **Changes** | 会话累计统计和有变更记录的文件。会话目录外的文件归入 **Other files**。 |
+| 宽终端中的 **Change history** | 左侧是文件列表，右侧是所选文件的编号时间线和 Diff。可拖动分隔线调整列表宽度。 |
+| 窄终端中的 **Change history** | 每次显示一个区域。打开文件查看时间线和 Diff，再通过 **‹ Files** 返回。 |
 
-## 更新
+### 更新
 
 安装示例使用 `@latest`，由 OpenCode 管理更新。如果在 `cli.json` 中固定了版本，请将其替换为更新且兼容的版本。参阅 [OpenCode 插件文档](https://opencode.ai/docs/plugins#manage)。
 
-## 禁用或卸载
+### 禁用或卸载
 
-- **暂时禁用：**在 `cli.json` 中的安装项后面加入 `"-opencode-change-history"`。删除禁用项即可恢复。
-- **卸载：**从 `cli.json` 中删除安装项和禁用项；或运行 `opencode plugin remove opencode-change-history@latest`（如果安装时使用了其他版本标识，请替换成实际使用的标识），再删除可能存在的禁用项。OpenCode 可能保留自己的包缓存和界面偏好，原有会话历史也仍保留在 OpenCode 中。
+- **暂时禁用：** 在 `cli.json` 的安装项后面加入 `"-opencode-change-history"`。删除禁用项即可恢复。
+- **卸载：** 从 `cli.json` 中删除安装项和禁用项；或运行 `opencode plugin remove opencode-change-history@latest`（如果安装时使用了其他版本标识，请替换成实际使用的标识），再删除可能存在的禁用项。OpenCode 可能保留自己的包缓存和界面偏好，原有会话历史也仍保留在 OpenCode 中。
 
 ## 工作原理
 

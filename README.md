@@ -1,35 +1,56 @@
-# OpenCode Change History
+<h1 align="center">OpenCode Change History</h1>
 
-English · [简体中文](./README.zh-CN.md)
+<p align="center">Browse recorded file changes, edit history and diffs from your OpenCode terminal session.</p>
 
-View the file changes recorded for the current [OpenCode](https://opencode.ai/) terminal session, with per-file totals, edit history, and diffs.
+<p align="center">
+  <a href="https://www.npmjs.com/package/opencode-change-history"><img alt="npm version" src="https://img.shields.io/npm/v/opencode-change-history?style=flat-square&logo=npm" /></a>
+  <a href="https://www.npmjs.com/package/opencode-change-history"><img alt="npm downloads" src="https://img.shields.io/npm/dm/opencode-change-history?style=flat-square" /></a>
+  <a href="https://opencode.ai/"><img alt="OpenCode 2" src="https://img.shields.io/badge/OpenCode-2-5A67D8?style=flat-square" /></a>
+  <a href="https://github.com/chenlongapps/opencode-change-history/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/chenlongapps/opencode-change-history/ci.yml?style=flat-square&branch=main&label=ci" /></a>
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-yellow?style=flat-square" /></a>
+</p>
 
-**No Git. No Snapshots. No Extra Storage.** Change history is derived in memory from OpenCode's existing session records, even in projects without Git.
+<p align="center">
+  <strong>English</strong> |
+  <a href="./README.zh-CN.md">简体中文</a>
+</p>
 
-## Features
+[![OpenCode Change History preview](https://raw.githubusercontent.com/chenlongapps/opencode-change-history/main/docs/assets/opencode-change-history-preview.webp)](https://www.npmjs.com/package/opencode-change-history)
 
-- A **Changes** sidebar with cumulative line counts, an additions/deletions bar, a collapsible file tree, rolling count updates and a brief highlight on files that just changed.
-- A **Change history** dialog with a per-file timeline, native unified diffs, exact full-write volume, reconstructed edit/patch diffs, subagent task changes, and clearly labeled partial previews.
-- Updates as OpenCode records tool results, with manual refresh and support for staged undo, redo, and committed undo.
-- Support for native OpenCode V2 tool results and recognized V1 tool records migrated into V2.
+### Installation
 
-## UI overview
-
-| Where | What you see |
-| --- | --- |
-| Session sidebar → **Changes** | Session totals and the files with recorded changes. Files outside the session directory are grouped under **Other files**. |
-| **Change history** in a wide terminal | Files on the left; the selected file's numbered edit history and diff on the right. Drag the divider to resize the file list. |
-| **Change history** in a narrow terminal | One pane at a time. Open a file to see its history and diff, then use **‹ Files** to return. |
-
-## Install from npm
-
-Use **OpenCode CLI v2.4.2**, the compatibility target for this release. Install the plugin with:
+Requires **OpenCode 2**. Install the plugin with:
 
 ```sh
 opencode plugin add opencode-change-history@latest
 ```
 
-Or add the same entry to `~/.config/opencode/cli.json` (or `$XDG_CONFIG_HOME/opencode/cli.json`), preserving your other settings:
+### Overview
+
+**OpenCode Change History** shows the file operations recorded for the current OpenCode terminal session, with per-file totals, an edit timeline and diffs.
+
+**No Git. No snapshots. No extra storage.** History is derived in memory from OpenCode's existing session records, so it also works in projects without Git.
+
+### Features
+
+- **Changes sidebar:** See cumulative written and removed lines, a change bar and a collapsible file tree. Totals update as changes arrive, with a brief highlight on recently changed files.
+- **Per-file history:** Browse a numbered edit timeline, native unified diffs, full-write volume, reconstructed edit/patch diffs, subagent changes and clearly labeled partial previews.
+- **Session-aware updates:** History updates as OpenCode records tool results, and supports manual refresh, staged undo, redo and committed undo.
+- **OpenCode V2:** Reads native V2 tool results and recognized V1 tool records migrated into V2.
+
+---
+
+### Quick start
+
+1. **View changes:** Open or create a session and show the session sidebar. The **Changes** panel lists session totals and files with recorded changes.
+2. **Open history:** Select **View details ›**, enter `/changes`, choose **Session change history** in the command palette, or click a file in the sidebar to open its latest recorded edit. The shortcut is `<leader>` then `h` (`Ctrl+X` then `h` with the default Leader).
+3. **Explore edits:** Use `Tab` / `Shift+Tab` to change focus. In the file list, use the arrow keys, `Enter`, `v` (tree/list view) and `s` (sorting). In the timeline, click an edit or use `←` / `→` and `Home` / `End`. Use the arrow keys to pan the diff; `Page Up` / `Page Down` scroll the file list when it has focus, and the diff otherwise. Press `r` to refresh or `Esc` to close.
+
+For precise counting semantics and edge cases, see [Counting rules](#counting-rules), [Subagent history](#subagent-history) and [Known limitations](#known-limitations).
+
+### Other installation options
+
+Alternatively, configure the TUI-only plugin directly in `~/.config/opencode/cli.json` (or `$XDG_CONFIG_HOME/opencode/cli.json`), preserving your other settings:
 
 ```json
 {
@@ -37,19 +58,21 @@ Or add the same entry to `~/.config/opencode/cli.json` (or `$XDG_CONFIG_HOME/ope
 }
 ```
 
-OpenCode installs the package and loads its `./tui` TSX entry. This is a TUI-only plugin, so configure it in `cli.json`. A global npm installation, separate service, and build step are unnecessary. OpenCode watches `cli.json`; use `/reload` if you need to force a reload.
+OpenCode installs the package and loads its `./tui` TSX entry. A global npm installation, separate service and build step are unnecessary. OpenCode watches `cli.json`; use `/reload` to force a reload if needed.
 
-## Usage
+### UI overview
 
-1. Open or create a session and show the session sidebar to see **Changes**.
-2. Select **View details ›**, enter `/changes`, or choose **Session change history** in the command palette. The shortcut is `<leader>` then `h` (`Ctrl+X` then `h` with the default Leader). Clicking a file in the sidebar opens its latest recorded edit directly.
-3. Use `Tab` / `Shift+Tab` to change focus. In the file list, use the arrow keys to navigate, `Enter` to open a file, `v` to toggle the tree/list view, and `s` to change sorting. In the timeline, click a numbered edit or use `←` / `→` and `Home` / `End`. In the diff, use the arrow keys to pan. `Page Up` / `Page Down` scroll the file list when it has focus, and the diff otherwise. Press `r` to refresh or `Esc` to close the dialog.
+| Where | What you see |
+| --- | --- |
+| Session sidebar → **Changes** | Session totals and files with recorded changes. Files outside the session directory are grouped under **Other files**. |
+| **Change history** in a wide terminal | Files on the left; the selected file's numbered edit history and diff on the right. Drag the divider to resize the file list. |
+| **Change history** in a narrow terminal | One pane at a time. Open a file to see its history and diff, then use **‹ Files** to return. |
 
-## Update
+### Update
 
 The installation example uses `@latest` so OpenCode can manage updates. If you pin a version in `cli.json`, update it by replacing it with a newer compatible version. See [OpenCode's plugin documentation](https://opencode.ai/docs/plugins#manage).
 
-## Disable or uninstall
+### Disable or uninstall
 
 - **Disable temporarily:** add `"-opencode-change-history"` after the installation entry in `cli.json`. Remove the disable entry to enable it again.
 - **Uninstall:** remove the installation and any disable entries from `cli.json`, or run `opencode plugin remove opencode-change-history@latest` (substitute the exact specifier you installed if different) and remove any disable entry. OpenCode may retain its own package cache and UI preferences. Your session history stays in OpenCode.
