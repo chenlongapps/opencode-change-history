@@ -11,6 +11,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.3] - 2026-11-30
 
+### Added
+
+- **Subagent history**: **Changes** and **Change history** now include the selected session and all of its descendants, each counted once. Children are discovered through every page of `session.list({ parentID })`, and `session.created` makes a new child visible before its tool returns.
+- Native `subagent` records (and legacy `task` records) attribute changes to the originating turn and help discover children in older transcripts.
+- Per-session message cursors, working-directory history and undo boundaries. Live events refresh only the affected session; a reconnect or manual refresh reconciles the whole tree.
+- Cross-session ordering via tool execution intervals: when intervals for a shared file do not overlap, a baseline may be carried across sessions. Overlapping or unverifiable order keeps native Diffs and independently exact counts, with reason code `concurrent_file_activity`.
+- An opt-in integration test that verifies loading of subagent trees through the public paginated API on a running OpenCode service.
+- `bun run release` script (`scripts/bump-version.ts`) that bumps the package version and keeps both changelogs in sync, with `--dry-run` support.
+- CI accepts a `release_tag` input for `workflow_call`, so the release workflow can verify a tag it is about to create.
+
+### Changed
+
+- Subagent discovery no longer stops after four nested `task` levels. A single view is bounded to 512 sessions, 100,000 cached messages and 512 pages per scan; reached limits are reported in diagnostics.
+- The release workflow now also triggers on `package.json` changes to `main`: it detects a new version, runs CI against the computed tag, creates the tag at the verified commit and then publishes. Publication is serialized in one concurrency group.
+- Sync diagnostics report the root and affected session IDs, discovery or load failures and retry attempts, possible event sequence gaps, reconnects, and history truncated by resource limits. Logs still omit prompts, tool output and file contents.
+
+### Fixed
+
+- A transient message or child-discovery failure is retried with backoff (250 ms, 1 s, 4 s) instead of leaving the view permanently incomplete, and a failing child no longer blocks the rest of the tree from syncing.
+- Cancelled or failed runs still contribute file operations that were confirmed successful before they stopped.
+- Committing an undo now excludes child work launched by the removed messages, while each session keeps its own independent undo boundary.
+
+### Known limitations
+
+- OpenCode can keep a child session after a parent commits an undo and removes its launch messages. If the plugin observed the undo or still caches those messages, the child work is excluded; on a fresh load a child whose association was already erased can still appear through `parentID`.
+- Inaccessible sessions and scans stopped by a resource limit appear in diagnostics only; the view does not claim to be complete.
+- Cross-session baselines require non-overlapping recorded tool intervals. Where that cannot be established, counts and Diffs that would need a guessed file state are omitted.
+
 ## [0.1.2] - 2026-11-29
 
 ### Added
