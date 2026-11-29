@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Development diagnostics behind `OPENCODE_CHANGE_HISTORY_DEBUG=1`. Logs contain reason codes and metadata only, never file contents.
 - Real OpenCode 2.4.2 session fixtures and regression tests covering Read baselines, backward reconstruction, empty and CRLF files, trailing newlines, repeated patch paths, moves, deletes, large rewrites, coarse-Diff estimates and baseline conflicts.
 - Subagent file changes are included under the parent task message when the task result exposes the child session ID; the child directory and revert boundary are respected.
+- Sidebar animation: line counts, edits and the file total roll to their new values, and a file that just changed flashes before fading back. Animations share one renderer clock and stop requesting frames once they settle.
 
 ### Changed
 

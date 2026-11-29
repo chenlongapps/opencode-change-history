@@ -8,7 +8,7 @@ View the file changes recorded for the current [OpenCode](https://opencode.ai/) 
 
 ## Features
 
-- A **Changes** sidebar with cumulative line counts, an additions/deletions bar, and a collapsible file tree.
+- A **Changes** sidebar with cumulative line counts, an additions/deletions bar, a collapsible file tree, rolling count updates and a brief highlight on files that just changed.
 - A **Change history** dialog with a per-file timeline, native unified diffs, exact full-write volume, reconstructed edit/patch diffs, subagent task changes, and clearly labeled partial previews.
 - Updates as OpenCode records tool results, with manual refresh and support for staged undo, redo, and committed undo.
 - Support for native OpenCode V2 tool results and recognized V1 tool records migrated into V2.

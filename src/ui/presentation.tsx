@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import { relativeLabel } from "../core/paths"
 import type { History, RecordedChange, Statistics } from "../core/types"
 import type { HistoryState } from "../session-history"
+import { createRollingStats, type MotionClock } from "./motion"
 
 export type Context = Plugin.Context
 export type HistoryProps = { context: Context; state: HistoryState }
@@ -231,11 +232,12 @@ export function Counts(props: {
   )
 }
 
-export function Totals(props: { context: Context; stats: Statistics }) {
+export function Totals(props: { context: Context; stats: Statistics; clock?: MotionClock }) {
+  const values = createRollingStats(() => props.stats, props.clock)
   return (
     <box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={1} minHeight={1} overflow="hidden">
-      <Counts context={props.context} stats={props.stats} format={{ hideZero: true, showUnknown: true }} />
-      <text wrapMode="none" truncate fg={props.context.theme.text.muted}>{plural(props.stats.operations, "edit")}</text>
+      <Counts context={props.context} stats={values()} format={{ hideZero: true, showUnknown: true }} />
+      <text wrapMode="none" truncate fg={props.context.theme.text.muted}>{plural(values().operations, "edit")}</text>
     </box>
   )
 }

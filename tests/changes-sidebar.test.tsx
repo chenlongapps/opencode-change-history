@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import type { KeymapLayer, SlotClaim } from "@opencode/plugin/tui/context"
 import { RGBA, type ScrollBoxRenderable } from "@opentui/core"
+import { ManualClock } from "@opentui/core/testing"
 import { testRender, useRenderer } from "@opentui/solid"
 import { createSignal, Show, type JSX } from "solid-js"
 import { sumStatistics } from "../src/core/history"
@@ -38,6 +39,8 @@ function ready(files: FileHistory[]): HistoryState {
 async function sidebar(files: FileHistory[], width = 36, height = 24) {
   const [state, setState] = createSignal(ready(files))
   const opened: (string | undefined)[] = []
+  const clock = new ManualClock()
+  clock.setTime(performance.now())
   let scroll!: ScrollBoxRenderable
   const ui = await testRender(() => (
     <scrollbox height="100%" horizontalScrollbarOptions={{ visible: false }}
@@ -46,15 +49,32 @@ async function sidebar(files: FileHistory[], width = 36, height = 24) {
         <ChangesSidebar context={{ theme } as Context} state={state()} open={(path) => opened.push(path)} />
       </box>
     </scrollbox>
-  ), { width, height })
-  await ui.flush()
+  ), { width, height, clock })
+  // A manual clock means the harness's real-time frame wait would never settle;
+  // paint one frame directly instead.
+  const flush = async () => {
+    // Layout and newly mounted rows can need a second pass before they appear.
+    await ui.renderOnce()
+    await ui.renderOnce()
+  }
+  await flush()
   const rows = () => ui.captureCharFrame().split("\n").map((line) => line.trimEnd())
   const line = (label: string) => rows().find((row) => row.includes(label)) ?? ""
+  // Advance the renderer's animation clock and paint the frame it produces.
+  async function frame(ms = 40) {
+    clock.advance(ms)
+    await flush()
+  }
+  // Let count rolls and change highlights finish before asserting final values.
+  async function settle(ms = 700) {
+    for (let elapsed = 0; elapsed < ms; elapsed += 40) await frame()
+  }
   async function click(label: string) {
     const y = rows().findIndex((row) => row.includes(label))
     expect(y).toBeGreaterThanOrEqual(0)
     await ui.mockMouse.click(0, y)
-    await ui.flush()
+    await flush()
+    await settle()
   }
   const at = (x: number, y: number) => {
     let start = 0
@@ -63,7 +83,7 @@ async function sidebar(files: FileHistory[], width = 36, height = 24) {
       return start > x
     })
   }
-  return { ...ui, rows, line, click, at, opened, setState, scroll }
+  return { ...ui, flush, rows, line, click, at, opened, setState, scroll, frame, settle }
 }
 
 test("shows the sidebar only while the session has recorded file changes", async () => {
@@ -76,6 +96,7 @@ test("shows the sidebar only while the session has recorded file changes", async
 
   ui.setState(ready([file("/work/a.ts", { additions: 2 })]))
   await ui.flush()
+  await ui.settle()
   expect(ui.rows()[0]).toMatch(/^Changes\s+1 file$/)
   expect(ui.line("a.ts")).toContain("+2")
 
@@ -194,22 +215,27 @@ test("ratio fills the measured width using known lines and the theme's colors", 
   expect(segments()).toEqual([[20, added]])
   ui.setState(ready([file("/work/a.ts", { deletions: 12 })]))
   await ui.flush()
+  await ui.settle()
   expect(segments()).toEqual([[20, removed]])
   ui.setState(ready([file("/work/a.ts", { unknownAdditions: 1, unknownDeletions: 1 })]))
   await ui.flush()
+  await ui.settle()
   expect(segments()).toEqual([[20, border]])
   expect(ui.rows()[1]).toMatch(/^\? \?\s+1 edit$/)
   ui.setState(ready([file("/work/a.ts", { estimatedAdditions: 8, unknownAdditions: 1 })]))
   await ui.flush()
+  await ui.settle()
   expect(segments()).toEqual([[20, added]])
   expect(ui.rows()[1]).toMatch(/^\+~8\?\s+1 edit$/)
   ui.setState(ready([file("/work/a.ts", { additions: 8, deletions: 2, unknownAdditions: 1, operations: 2 })]))
   await ui.flush()
+  await ui.settle()
   expect(segments()).toEqual([[16, added], [4, removed]])
   expect(ui.rows()[1]).toMatch(/^\+8\? -2\s+2 edits$/)
   expect(ui.line("Other files")).toBe("")
   ui.setState(ready([file("/work/a.ts", { additions: 1_000, deletions: 1 })]))
   await ui.flush()
+  await ui.settle()
   expect(segments()).toEqual([[19, added], [1, removed]])
   ui.resize(8, 24)
   await ui.flush()
@@ -241,6 +267,45 @@ test("a narrow, short sidebar scrolls to every file without clipping Unicode gra
   expect(ui.opened).toEqual([files.at(-1)?.path])
   expect(ui.line("View details ›")).toBe("View details ›")
   expect(ui.captureCharFrame()).not.toContain("more files")
+})
+
+test("a changed file flashes and then settles back to its normal row", async () => {
+  await using ui = await sidebar([file("/work/a.ts", { additions: 2 })])
+  const row = ui.rows().findIndex((line) => line.includes("a.ts"))
+  expect(row).toBeGreaterThan(0)
+  const normal = ui.at(0, row)?.bg
+
+  ui.setState(ready([file("/work/a.ts", { additions: 8 })]))
+  await ui.frame(40)
+  expect(ui.at(0, row)?.bg).not.toEqual(normal)
+
+  await ui.settle()
+  expect(ui.line("a.ts")).toContain("+8")
+  expect(ui.at(0, row)?.bg).toEqual(normal)
+})
+
+test("counts roll from the displayed value toward a new total", async () => {
+  await using ui = await sidebar([file("/work/a.ts", { additions: 2 })])
+  expect(ui.rows()[1]).toMatch(/^\+2\s+1 edit$/)
+  const addedOf = () => Number(ui.rows()[1].match(/\+(\d+)/)?.[1] ?? NaN)
+
+  ui.setState(ready([file("/work/a.ts", { additions: 12, operations: 2 })]))
+  await ui.flush()
+  // The first painted frame still shows the previous value; the roll starts there.
+  expect(addedOf()).toBe(2)
+
+  await ui.frame(40)
+  await ui.frame(90)
+  const mid = addedOf()
+  expect(mid).toBeGreaterThan(2)
+  expect(mid).toBeLessThan(12)
+  const rowMid = Number(ui.line("a.ts").match(/\+(\d+)/)?.[1] ?? NaN)
+  expect(rowMid).toBeGreaterThan(2)
+  expect(rowMid).toBeLessThan(12)
+
+  await ui.settle()
+  expect(ui.rows()[1]).toMatch(/^\+12\s+2 edits$/)
+  expect(ui.line("a.ts")).toContain("+12")
 })
 
 test("sidebar clicks and the registered leader command open the existing history dialog", async () => {

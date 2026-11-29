@@ -42,7 +42,9 @@
     "src/ui/file-tree.ts",
     "src/ui/history-nav.tsx",
     "src/ui/layout.ts",
-    "src/ui/presentation.tsx"
+    "src/ui/motion.tsx",
+    "src/ui/presentation.tsx",
+    "src/ui/tween.ts"
   ],
   "scripts": {
     "test": "bun test",

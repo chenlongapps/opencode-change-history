@@ -1,10 +1,12 @@
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { sumStatistics } from "../core/history"
 import type { History, Statistics } from "../core/types"
 import { externalID, fileTree, sortFiles, visibleTree, type Folder, type Row } from "./file-tree"
+import { createMotionClock, createRollingStats, createRollingValue, type MotionClock } from "./motion"
+import { FlashTween } from "./tween"
 import {
   Counts, countColumns, countsWidth, createHover, HistoryStatus, hoverBackground, hoverColor, inline, leftClick, pathTail,
-  plural, Totals, useHistory,
+  plural, tint, Totals, useHistory,
   type Context, type CountColumns, type HistoryProps,
 } from "./presentation"
 
@@ -48,6 +50,13 @@ function treeLabel(row: Row, collapsed: boolean, width: number) {
   return { prefix, marker, name: pathTail(name, budget - Bun.stringWidth(prefix)) }
 }
 
+function flashBackground(theme: Context["theme"], tone: "added" | "removed", level: number) {
+  if (level <= 0.01) return undefined
+  const surface = hoverBackground(theme) ?? theme.background.raised?.base ?? theme.background.base
+  const color = tone === "removed" ? theme.diff.highlight.removed : theme.diff.highlight.added
+  return surface ? tint(surface, color, 0.45 * level) : color
+}
+
 function SidebarRow(props: {
   context: Context
   row: Row
@@ -55,10 +64,35 @@ function SidebarRow(props: {
   columns: CountColumns
   width: number
   collapsed: boolean
+  clock: MotionClock
   activate: () => void
 }) {
   const theme = () => props.context.theme
   const [hover, setHover] = createSignal(false)
+  const flash = new FlashTween()
+  const [flashLevel, setFlashLevel] = createSignal(0)
+  const [tone, setTone] = createSignal<"added" | "removed">("added")
+  const flashTicker = {
+    step(time: number) {
+      const moving = flash.step(time)
+      setFlashLevel(flash.level)
+      return moving
+    },
+  }
+  // Flash and roll a row whenever its recorded change counts move, including
+  // when a collapsed folder starts or stops contributing to the totals.
+  const rolling = createRollingStats(() => props.stats, props.clock, (next, previous) => {
+    const added = (value: typeof next) =>
+      value.additions + value.estimatedAdditions + value.reconstructedAdditions
+    const removed = (value: typeof next) =>
+      value.deletions + value.estimatedDeletions + value.reconstructedDeletions
+    setTone(removed(next) - removed(previous) > added(next) - added(previous) ? "removed" : "added")
+    flash.reset()
+    props.clock.follow(flashTicker)
+  })
+  onCleanup(() => props.clock.release(flashTicker))
+  const background = () => flashBackground(theme(), tone(), flashLevel()) ??
+    (hover() ? hoverBackground(theme()) : undefined)
   const countWidth = () => props.stats ? countsWidth(props.columns) : 0
   const stacked = () => countWidth() > 0 && props.width <= countWidth()
   const label = createMemo(() => {
@@ -69,14 +103,14 @@ function SidebarRow(props: {
   return (
     <box flexDirection={stacked() ? "column" : "row"} justifyContent="space-between" flexShrink={0}
       height={stacked() ? 2 : 1} overflow="hidden"
-      backgroundColor={hover() ? hoverBackground(theme()) : undefined}
+      backgroundColor={background()}
       onMouseOver={() => setHover(true)} onMouseOut={() => setHover(false)} onMouseUp={leftClick(props.activate)}>
       <text height={1} flexShrink={1} minWidth={0} wrapMode="none" selectable={false}
         fg={props.row.kind === "file" ? theme().text.base : theme().text.muted}>
         <span style={{ fg: theme().border.base }}>{label().prefix}</span>{label().marker}{label().name}
       </text>
       <Show when={countWidth() ? props.stats : undefined}>
-        {(stats) => <Counts context={props.context} stats={stats()} columns={props.columns} format={countFormat} />}
+        {(_stats) => <Counts context={props.context} stats={rolling()} columns={props.columns} format={countFormat} />}
       </Show>
     </box>
   )
@@ -90,6 +124,8 @@ export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => 
     return summary?.files.length ? summary : undefined
   }
   const [collapsed, setCollapsed] = createSignal(new Set<string>())
+  const clock = createMotionClock()
+  const fileCount = createRollingValue(() => history()?.files.length ?? 0, clock)
   const hierarchy = createMemo(() => {
     const value = ready()
     const directory = value?.directory ?? ""
@@ -138,10 +174,10 @@ export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => 
               onMouseUp={leftClick(() => props.open())}>
               <text wrapMode="none" truncate minWidth={0} selectable={false} fg={theme().text.base}><b>Changes</b></text>
               <text wrapMode="none" truncate minWidth={0} selectable={false} fg={theme().text.muted}>
-                {plural(summary().files.length, "file")}
+                {plural(fileCount(), "file")}
               </text>
             </box>
-            <Totals context={props.context} stats={summary()} />
+            <Totals context={props.context} stats={summary()} clock={clock} />
             <Ratio context={props.context} history={summary()} width={width()} />
             <HistoryStatus context={props.context} state={props.state} history={summary()} />
             <For each={ids()}>
@@ -154,6 +190,7 @@ export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => 
                 }
                 return (
                   <SidebarRow context={props.context} row={row()} collapsed={closed()} width={width()} columns={columns()}
+                    clock={clock}
                     stats={row().kind === "file" || closed() ? statistics().get(id) : undefined}
                     activate={() => {
                       const item = row()
