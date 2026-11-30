@@ -119,9 +119,10 @@ function SidebarRow(props: {
 export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => void }) {
   const theme = () => props.context.theme
   const ready = useHistory(() => props.state)
+  const summary = () => ready()?.history
   const history = () => {
-    const summary = ready()?.history
-    return summary?.files.length ? summary : undefined
+    const value = summary()
+    return value?.files.length ? value : undefined
   }
   const [collapsed, setCollapsed] = createSignal(new Set<string>())
   const clock = createMotionClock()
@@ -159,49 +160,52 @@ export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => 
     setCollapsed(next)
   }
 
+  const header = createHover()
+  const [width, setWidth] = createSignal(0)
+
   return (
-    <Show when={history()}>
-      {(summary) => {
-        const header = createHover()
-        const [width, setWidth] = createSignal(0)
-        return (
-          // The host scrolls sidebar.content; this section contributes its full height.
-          <box width="100%" flexShrink={0} onSizeChange={function () { setWidth(this.width) }}>
-            <box flexDirection="row" justifyContent="space-between" columnGap={1}
-              backgroundColor={header.hovered() ? hoverBackground(theme()) : undefined}
-              onMouseOver={header.onMouseOver} onMouseOut={header.onMouseOut}
-              onMouseUp={leftClick(() => props.open())}>
-              <text wrapMode="none" truncate minWidth={0} selectable={false} fg={theme().text.base}><b>Changes</b></text>
-              <text wrapMode="none" truncate minWidth={0} selectable={false} fg={theme().text.muted}>
-                {plural(fileCount(), "file")}
-              </text>
-            </box>
-            <Totals context={props.context} stats={summary()} clock={clock} />
-            <Ratio context={props.context} history={summary()} width={width()} />
-            <HistoryStatus context={props.context} state={props.state} history={summary()} />
-            <For each={ids()}>
-              {(id) => {
-                const initial = entries().get(id)!
-                const row = () => entries().get(id) ?? initial
-                const closed = () => {
-                  const item = row()
-                  return item.kind === "folder" && isCollapsed(item)
-                }
-                return (
-                  <SidebarRow context={props.context} row={row()} collapsed={closed()} width={width()} columns={columns()}
-                    clock={clock}
-                    stats={row().kind === "file" || closed() ? statistics().get(id) : undefined}
-                    activate={() => {
-                      const item = row()
-                      if (item.kind === "folder") toggle(item)
-                      else props.open(item.file.path)
-                    }} />
-                )
-              }}
-            </For>
-          </box>
-        )
-      }}
-    </Show>
+    // The host scrolls sidebar.content; this section contributes its full height.
+    <box width="100%" flexShrink={0} onSizeChange={function () { setWidth(this.width) }}>
+      <box flexDirection="row" justifyContent="space-between" columnGap={1}
+        backgroundColor={header.hovered() ? hoverBackground(theme()) : undefined}
+        onMouseOver={header.onMouseOver} onMouseOut={header.onMouseOut}
+        onMouseUp={leftClick(() => props.open())}>
+        <text wrapMode="none" truncate minWidth={0} selectable={false} fg={theme().text.base}><b>Changes</b></text>
+        <Show when={summary()}>
+          <text wrapMode="none" truncate minWidth={0} selectable={false} fg={theme().text.muted}>
+            {plural(fileCount(), "file")}
+          </text>
+        </Show>
+      </box>
+      <Show when={history()}>
+        {(value) => (
+          <>
+            <Totals context={props.context} stats={value()} clock={clock} />
+            <Ratio context={props.context} history={value()} width={width()} />
+          </>
+        )}
+      </Show>
+      <HistoryStatus context={props.context} state={props.state} history={history()} />
+      <For each={ids()}>
+        {(id) => {
+          const initial = entries().get(id)!
+          const row = () => entries().get(id) ?? initial
+          const closed = () => {
+            const item = row()
+            return item.kind === "folder" && isCollapsed(item)
+          }
+          return (
+            <SidebarRow context={props.context} row={row()} collapsed={closed()} width={width()} columns={columns()}
+              clock={clock}
+              stats={row().kind === "file" || closed() ? statistics().get(id) : undefined}
+              activate={() => {
+                const item = row()
+                if (item.kind === "folder") toggle(item)
+                else props.open(item.file.path)
+              }} />
+          )
+        }}
+      </For>
+    </box>
   )
 }

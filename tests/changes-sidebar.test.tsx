@@ -36,8 +36,8 @@ function ready(files: FileHistory[]): HistoryState {
   return { status: "ready", directory: "/work", history: { files, staged: false, ...sumStatistics(files) } }
 }
 
-async function sidebar(files: FileHistory[], width = 36, height = 24) {
-  const [state, setState] = createSignal(ready(files))
+async function sidebar(files: FileHistory[], width = 36, height = 24, initial?: HistoryState) {
+  const [state, setState] = createSignal(initial ?? ready(files))
   const opened: (string | undefined)[] = []
   const clock = new ManualClock()
   clock.setTime(performance.now())
@@ -86,13 +86,18 @@ async function sidebar(files: FileHistory[], width = 36, height = 24) {
   return { ...ui, flush, rows, line, click, at, opened, setState, scroll, frame, settle }
 }
 
-test("shows the sidebar only while the session has recorded file changes", async () => {
+test("keeps the sidebar visible with an empty state before any file changes", async () => {
   await using ui = await sidebar([])
-  expect(ui.captureCharFrame().trim()).toBe("")
+  expect(ui.rows()[0]).toMatch(/^Changes\s+0 files$/)
+  expect(ui.rows().filter(Boolean)).toHaveLength(1)
+  expect(ui.captureCharFrame()).not.toContain("No recorded file changes.")
+  expect(ui.captureCharFrame()).not.toContain("Session edits will appear here.")
 
   ui.setState({ status: "loading" })
   await ui.flush()
-  expect(ui.captureCharFrame().trim()).toBe("")
+  // A reload keeps the last snapshot mounted instead of blanking the sidebar.
+  expect(ui.rows()[0]).toMatch(/^Changes\s+0 files$/)
+  expect(ui.line("Loading changes…")).toBe("Loading changes…")
 
   ui.setState(ready([file("/work/a.ts", { additions: 2 })]))
   await ui.flush()
@@ -102,7 +107,15 @@ test("shows the sidebar only while the session has recorded file changes", async
 
   ui.setState(ready([]))
   await ui.flush()
-  expect(ui.captureCharFrame().trim()).toBe("")
+  await ui.settle()
+  expect(ui.rows()[0]).toMatch(/^Changes\s+0 files$/)
+  expect(ui.rows().filter(Boolean)).toHaveLength(1)
+})
+
+test("shows the header and loading status before the first snapshot", async () => {
+  await using ui = await sidebar([], 36, 24, { status: "loading" })
+  expect(ui.line("Changes")).toBe("Changes")
+  expect(ui.line("Loading changes…")).toBe("Loading changes…")
 })
 
 test("renders the compact tree, aligned count columns and distinct paths for same-named files", async () => {

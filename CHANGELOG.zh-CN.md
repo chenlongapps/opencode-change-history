@@ -9,6 +9,12 @@
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-11-30
+
+### 变更
+
+- 会话没有变更记录时，**Changes** 侧边栏不再完全消失，而是显示 `0 files`；加载中和出错状态仍会显示，避免误以为插件没有启用。
+
 ## [0.1.4] - 2026-11-30
 
 ### 新增
@@ -115,7 +121,8 @@
 - 部分写入没有记录 Diff，创建估算与确认行数分开显示。
 - OpenCode V1 无法加载本插件，本包不提供桌面端或网页端界面。
 
-[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.5
 [0.1.4]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.4
 [0.1.3]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.3
 [0.1.2]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.2
