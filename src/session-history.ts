@@ -317,14 +317,22 @@ export function openSessionHistory(
         if (!valid(cache, revision)) return
         const code = errorCode(error)
         if (code === "SessionNotFoundError") {
-          log("session_missing", cache.id, { parentID: cache.parent })
-          forget(cache, true)
-          return
+          // A new session's sidebar mounts before its record is committed, so a
+          // not-found before the first successful read is not proof of deletion.
+          if (cache.messages === undefined && cache.failures < retryDelays.length) {
+            log("session_not_found_retry", cache.id, { parentID: cache.parent, attempt: cache.failures + 1 })
+            failed = cache.full = true
+          } else {
+            log("session_missing", cache.id, { parentID: cache.parent })
+            forget(cache, true)
+            return
+          }
+        } else {
+          failed = cache.full = cache.incompleteMessages = true
+          const cause = error instanceof Error ? error.cause : undefined
+          const projection = cause === "TerminalMessageMissing" || cause === "TerminalToolMissing" ? cause : undefined
+          log("message_load_failed", cache.id, { code: projection ?? code, attempt: cache.failures + 1 })
         }
-        failed = cache.full = cache.incompleteMessages = true
-        const cause = error instanceof Error ? error.cause : undefined
-        const projection = cause === "TerminalMessageMissing" || cause === "TerminalToolMissing" ? cause : undefined
-        log("message_load_failed", cache.id, { code: projection ?? code, attempt: cache.failures + 1 })
       }
     }
     if (!valid(cache, revision)) return
@@ -354,6 +362,8 @@ export function openSessionHistory(
   function publishHistory() {
     const root = sessions.get(sessionID)
     if (!root?.messages || !root.info) {
+      // A first load that is still being retried is not a failure yet; keep showing Loading.
+      if (root?.retry !== undefined) return
       publish({ status: "error", message: "Could not read recorded changes from OpenCode." })
       return
     }

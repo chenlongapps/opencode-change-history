@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A newly created session is no longer reported as deleted when its first history lookup races the session record being committed. Not-found results are retried before deletion is reported, so a transient lookup failure cannot leave the **Changes** sidebar stuck on an error.
+
 ## [0.1.5] - 2026-11-30
 
 ### Changed

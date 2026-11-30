@@ -137,6 +137,13 @@ function publications() {
         await changed.promise
       }
     },
+    async error(): Promise<Extract<HistoryState, { status: "error" }>> {
+      for (;;) {
+        const last = states.at(-1)
+        if (last?.status === "error") return last
+        await changed.promise
+      }
+    },
   }
 }
 
@@ -559,6 +566,47 @@ test("reconnect reconciles deleted and newly discovered children as well as thei
     expect(reloaded.history.files.map((file) => file.path)).toEqual(["/ses_new/kept.ts", "/ses_one/root.ts"])
     feed.emit(undo(added))
     expect((await states.ready((state) => !state.history.staged)).history.operations).toBe(3)
+  } finally {
+    opened.dispose()
+  }
+})
+
+test("retries a first lookup that races the new session record instead of reporting deletion", async () => {
+  const fixture = model([assistant("msg_one", edit("one", "one.ts"))])
+  const get = fixture.client.session.get
+  let attempts = 0
+  fixture.client.session.get = async (input, options) => {
+    if (attempts++ === 0) {
+      const error = new Error("Session not found")
+      error.name = "SessionNotFoundError"
+      throw error
+    }
+    return get(input, options)
+  }
+  const feed = events()
+  const states = publications()
+  const opened = openSessionHistory(ses, fixture.client, feed.listen, states.publish)
+  try {
+    expect((await states.ready()).history.operations).toBe(1)
+    expect(states.states.some((state) => state.status === "error")).toBe(false)
+  } finally {
+    opened.dispose()
+  }
+})
+
+test("still reports a session that disappears after it was loaded as deleted", async () => {
+  const records: Record<string, ReturnType<typeof record>> = {
+    [ses]: record(ses, [assistant("msg_root", edit("root", "root.ts"))]),
+  }
+  const { client } = treeModel(records)
+  const feed = events()
+  const states = publications()
+  const opened = openSessionHistory(ses, client, feed.listen, states.publish)
+  try {
+    expect((await states.ready()).history.operations).toBe(1)
+    delete records[ses]
+    feed.emit({ type: "server.connected", id: "evt_connect_deleted", data: {} })
+    expect((await states.error()).message).toBe("This session has been deleted.")
   } finally {
     opened.dispose()
   }
