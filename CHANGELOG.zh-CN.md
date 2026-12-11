@@ -9,6 +9,12 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
+### 新增
+
+- **Changes** 侧边栏和 **Change history** 的树形／平铺列表在最右侧用带颜色的 `A`、`M`、`D`、`R`、`W` 或 `?` 显示文件最近一次已记录的操作。时间线的每条记录显示各自的操作类型，窄屏下也保留标识。
+
 ## [0.1.6] - 2026-11-30
 
 ### 修复
@@ -127,7 +133,8 @@
 - 部分写入没有记录 Diff，创建估算与确认行数分开显示。
 - OpenCode V1 无法加载本插件，本包不提供桌面端或网页端界面。
 
-[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.2.0
 [0.1.6]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.6
 [0.1.5]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.5
 [0.1.4]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.4
