@@ -4,13 +4,14 @@ import { RGBA, type ScrollBoxRenderable } from "@opentui/core"
 import { ManualClock } from "@opentui/core/testing"
 import { testRender, useRenderer } from "@opentui/solid"
 import { createSignal, Show, type JSX } from "solid-js"
-import { sumStatistics } from "../src/core/history"
+import { aggregate, sumStatistics } from "../src/core/history"
+import { parseMessage } from "../src/core/parser"
 import type { FileHistory } from "../src/core/types"
 import type { HistoryState } from "../src/session-history"
 import plugin from "../src/tui"
 import { ChangesSidebar } from "../src/ui/changes-sidebar"
 import type { Context } from "../src/ui/presentation"
-import { assistant, changed, completed, edit } from "./fixtures/messages"
+import { assistant, changed, completed, edit, user } from "./fixtures/messages"
 
 const base = RGBA.fromHex("#eeeeee")
 const muted = RGBA.fromHex("#aaaaaa")
@@ -131,10 +132,10 @@ test("renders the compact tree, aligned count columns and distinct paths for sam
   expect(ui.line("src/")).toBe("⌄ src/")
   expect(ui.line("core/")).toBe("├─ ⌄ core/")
   expect(ui.line("ui/deep/")).toBe("└─ ⌄ ui/deep/")
-  expect(ui.line("│  └─ same.ts")).toMatch(/-17$/)
-  expect(ui.line("   └─ same.ts").endsWith("+9")).toBe(true)
-  expect(ui.line("README.md")).toMatch(/^README\.md\s+\+31\s+-2$/)
-  expect(ui.line("unknown.ts")).toMatch(/^unknown\.ts\s+\?\s+\?$/)
+  expect(ui.line("│  └─ same.ts")).toMatch(/-17 \?$/)
+  expect(ui.line("   └─ same.ts")).toMatch(/\+9\s+\?$/)
+  expect(ui.line("README.md")).toMatch(/^README\.md\s+\+31\s+-2 \?$/)
+  expect(ui.line("unknown.ts")).toMatch(/^unknown\.ts\s+\?\s+\? \?$/)
   const spans = ui.captureSpans().lines.flatMap((line) => line.spans)
   expect(spans.find((span) => span.text.includes("+31"))?.fg).toEqual(added)
   expect(spans.find((span) => span.text.includes("-17"))?.fg).toEqual(removed)
@@ -153,6 +154,53 @@ test("renders the compact tree, aligned count columns and distinct paths for sam
     "/work/src/core/same.ts", "/work/src/ui/deep/same.ts",
     "/work-backup/very/long/recognizable/external/write.ts",
   ])
+})
+
+test("sidebar markers follow recorded operations, including zero-line changes, live edits and staged undo", async () => {
+  const patchText = [
+    "*** Begin Patch", "*** Update File: src/old.ts", "*** Move to: src/moved.ts", "*** End Patch",
+  ].join("\n")
+  const message = assistant("msg_first",
+    completed("empty", "write", { path: "src/empty.ts", content: "" }, "Created file successfully: src/empty.ts"),
+    completed("move", "patch", { patchText }, "Success. Updated the following files:\nM src/moved.ts", {
+      files: [{ ...changed("src/moved.ts"), patch: "--- src/old.ts\n+++ src/moved.ts\n", additions: 0, deletions: 0 }],
+    }),
+    completed("write", "write", { path: "src/write.ts", content: "one\n" }, "Done"),
+    completed("unknown", "execute", {}, "Done", { files: [{ file: "src/unknown.ts", additions: 12, deletions: 0 }] }),
+  )
+  const first = parseMessage("ses_one", message)
+  const boundary = parseMessage("ses_one", user("msg_boundary"))
+  const modified = parseMessage("ses_one", assistant("msg_modified",
+    completed("edit", "edit", { path: "src/empty.ts", oldString: "", newString: "line\n" }, "Edited src/empty.ts (1 replacement)", {
+      files: [{
+        file: "src/empty.ts", status: "modified", patch: "--- src/empty.ts\n+++ src/empty.ts\n@@ -0,0 +1,1 @@\n+line\n",
+        additions: 1, deletions: 0,
+      }],
+    }),
+  ))
+  const deleted = parseMessage("ses_one", assistant("msg_deleted",
+    completed("delete", "patch", { patchText: "*** Begin Patch\n*** Delete File: src/empty.ts\n*** End Patch" }, "Done"),
+  ))
+  const messages = [first, boundary, modified, deleted]
+  const state = (length: number, stop?: string): HistoryState => ({
+    status: "ready", directory: "/work", history: aggregate(messages.slice(0, length), "/work", stop),
+  })
+  await using ui = await sidebar([], 33, 16, state(1))
+  expect(ui.line("empty.ts")).toMatch(/empty\.ts +A$/)
+  expect(ui.line("moved.ts")).toMatch(/moved\.ts +R$/)
+  expect(ui.line("old.ts")).toBe("")
+  expect(ui.line("write.ts")).toEndWith(" W")
+  expect(ui.line("unknown.ts")).toMatch(/\+12 +\?$/)
+  expect(ui.line("src/")).toBe("⌄ src/")
+  const column = (name: string) => Bun.stringWidth(ui.line(name))
+  expect(["empty.ts", "moved.ts", "write.ts", "unknown.ts"].map(column)).toEqual([33, 33, 33, 33])
+
+  for (const [next, mark] of [[state(3), "M"], [state(4), "D"], [state(4, boundary.id), "A"], [state(4), "D"]] as const) {
+    ui.setState(next)
+    await ui.flush()
+    expect(ui.line("empty.ts")).toEndWith(` ${mark}`)
+    expect(column("empty.ts")).toBe(33)
+  }
 })
 
 test("hover highlights the clickable header", async () => {
@@ -212,7 +260,7 @@ test("ratio fills the measured width using known lines and the theme's colors", 
       .filter((span) => /^[━─]+$/.test(span.text)).map((span) => [span.width, span.fg])
   }
   expect(segments()).toEqual([[30, added]])
-  expect(ui.captureCharFrame().split("\n").find((line) => line.startsWith("a.ts"))).toEndWith("+12   ")
+  expect(ui.line("a.ts")).toEndWith("+12    ?")
   ui.resize(20, 24)
   await ui.flush()
   expect(segments()).toEqual([[20, added]])
@@ -243,8 +291,10 @@ test("ratio fills the measured width using known lines and the theme's colors", 
   ui.resize(8, 24)
   await ui.flush()
   expect(segments()).toEqual([[7, added], [1, removed]])
-  const fileRow = ui.rows().indexOf("a.ts")
+  const fileRow = ui.rows().findIndex((row) => row.startsWith("a.ts"))
   expect(fileRow).toBeGreaterThan(2)
+  expect(ui.rows()[fileRow]).toMatch(/^a\.ts +\?$/)
+  expect(ui.rows()[fileRow].length).toBe(8)
   expect(ui.rows()[fileRow + 1]).toBe("+1000 -1")
 })
 
@@ -253,19 +303,19 @@ test("a narrow, short sidebar scrolls to every file without clipping Unicode gra
     const name = `项目/文件${String(index).padStart(3, "0")}-👩‍💻e\u0301.ts`
     return file(`/work/${name}`, { additions: 12, deletions: 9 })
   })
-  await using ui = await sidebar(files, 26, 10)
+  await using ui = await sidebar(files, 28, 10)
   expect(ui.line("128 files")).toContain("128 files")
   expect(ui.scroll.scrollHeight).toBeGreaterThan(128)
   expect(ui.line("127-")).toBe("")
   const first = ui.line("000-")
-  expect(first).toMatch(/…000-👩‍💻e\u0301\.ts\s+\+12\s+-9$/)
-  expect(Bun.stringWidth(first)).toBe(26)
+  expect(first).toMatch(/…000-👩‍💻e\u0301\.ts\s+\+12\s+-9 \?$/)
+  expect(Bun.stringWidth(first)).toBe(28)
   await ui.mockMouse.scroll(4, 4, "down")
   await ui.flush()
   expect(ui.scroll.scrollTop).toBeGreaterThan(0)
   ui.scroll.scrollTo(ui.scroll.scrollHeight)
   await ui.flush()
-  expect(ui.line("127-")).toMatch(/…127-👩‍💻e\u0301\.ts\s+\+12\s+-9$/)
+  expect(ui.line("127-")).toMatch(/…127-👩‍💻e\u0301\.ts\s+\+12\s+-9 \?$/)
   await ui.click("127-")
   expect(ui.opened).toEqual([files.at(-1)?.path])
   expect(ui.captureCharFrame()).not.toContain("more files")
@@ -310,13 +360,16 @@ test("counts roll from the displayed value toward a new total", async () => {
   expect(ui.line("a.ts")).toContain("+12")
 })
 
-test("sidebar clicks and the registered leader command open the existing history dialog", async () => {
+test("sidebar clicks and the leader command open history; switching sessions refreshes a same-path marker", async () => {
   const sessionID = "ses_one"
+  const [session, setSession] = createSignal(sessionID)
   const target = changed("target.txt")
   const message = assistant("msg_one", edit("first", "default.txt"),
     completed("second", "edit", { path: "target.txt" }, "Edited target.txt (1 replacement)", {
       files: [{ ...target, patch: target.patch.replace("5000", "7777") }],
     }))
+  const other = assistant("msg_other",
+    completed("create", "write", { path: "target.txt", content: "" }, "Created file successfully: target.txt"))
   const black = RGBA.fromHex("#000000")
   const feedback = { base }
   const dialogTheme = {
@@ -349,7 +402,7 @@ test("sidebar clicks and the registered leader command open the existing history
       renderer: useRenderer(),
       theme: dialogTheme,
       ui: {
-        router: { current: () => ({ type: "session", sessionID }) },
+        router: { current: () => ({ type: "session", sessionID: session() }) },
         slot(claim: SlotClaim<"app"> | SlotClaim<"sidebar.content">) {
           if (claim.append === "app") app = claim
           if (claim.append === "sidebar.content") slot = claim
@@ -366,14 +419,15 @@ test("sidebar clicks and the registered leader command open the existing history
           get: async () => ({ location: { directory: "/work" }, time: { created: 0 } }),
           list: async () => ({ data: [], cursor: {} }),
         },
-        message: { list: async () => ({ data: [message], cursor: {} }) },
+        message: { list: async ({ sessionID: id }: { sessionID: string }) =>
+          ({ data: [id === sessionID ? message : other], cursor: {} }) },
       },
       data: { listen: () => () => {} },
     } as unknown as Context)
     return (
       <>
         {app?.render({})}
-        <Show when={dialog()} fallback={<box width={38}>{slot?.render({ sessionID })}</box>}>
+        <Show when={dialog()} fallback={<box width={38}>{slot?.render({ get sessionID() { return session() } })}</box>}>
           {(opened) => opened().render()}
         </Show>
       </>
@@ -385,6 +439,7 @@ test("sidebar clicks and the registered leader command open the existing history
     const y = frame.split("\n").findIndex((row) => row.includes(label))
     await ui.mockMouse.click(2, y)
   }
+  await ui.waitForFrame((text) => /target\.txt.+ M/m.test(text))
   await click("target.txt")
   const selected = await ui.waitForFrame((text) => text.includes("7777"))
   expect(selected).toContain("Change history")
@@ -401,4 +456,8 @@ test("sidebar clicks and the registered leader command open the existing history
   expect(command?.slash?.name).toBe("changes")
   await command?.run()
   await ui.waitForFrame((text) => text.includes("Change history"))
+  setSession("ses_two")
+  const switched = await ui.waitForFrame((text) => /target\.txt +A/m.test(text))
+  expect(switched).not.toContain("default.txt")
+  expect(switched).not.toContain("Change history")
 })

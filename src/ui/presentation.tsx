@@ -2,7 +2,7 @@ import { MouseButton, RGBA, type MouseEvent, type ScrollBoxRenderable } from "@o
 import type { Plugin } from "@opencode/plugin/tui"
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import { relativeLabel } from "../core/paths"
-import type { History, RecordedChange, Statistics } from "../core/types"
+import type { ChangeKind, FileHistory, History, RecordedChange, Statistics } from "../core/types"
 import type { HistoryState } from "../session-history"
 import { createRollingStats, type MotionClock } from "./motion"
 
@@ -22,6 +22,31 @@ export const plural = (count: number, noun: string) => `${count} ${noun}${count 
 export const hasHunks = (change: RecordedChange) =>
   (change.diffQuality === "recorded" || change.diffQuality === "reconstructed" || change.diffQuality === "full") &&
   /^@@ /m.test(change.diff ?? "")
+
+type Theme = Context["theme"]
+export const changeKinds = {
+  added: { mark: "A", name: "Added", color: (theme) => theme.diff.highlight.added },
+  modified: { mark: "M", name: "Modified", color: (theme) => theme.text.feedback?.warning?.base },
+  deleted: { mark: "D", name: "Deleted", color: (theme) => theme.diff.highlight.removed },
+  moved: { mark: "R", name: "Renamed / Moved", color: (theme) => theme.text.feedback?.info?.base },
+  write: { mark: "W", name: "Write", color: (theme) => theme.syntax?.keyword },
+  unknown: { mark: "?", name: "Unknown", color: (theme) => theme.text.muted },
+} satisfies Record<ChangeKind, { mark: string; name: string; color: (theme: Theme) => RGBA | undefined }>
+
+export const changeMarkWidth = 1
+
+export function latestChangeKind(file: FileHistory) {
+  // Use the visible timeline order, including merged child sessions and undo boundaries.
+  return file.changes.at(-1)?.kind ?? "unknown"
+}
+
+export function ChangeMark(props: { theme: Theme; kind: ChangeKind }) {
+  const entry = () => changeKinds[props.kind]
+  return (
+    <text width={changeMarkWidth} height={1} flexShrink={0} wrapMode="none" selectable={false}
+      fg={entry().color(props.theme) ?? props.theme.text.muted}>{entry().mark}</text>
+  )
+}
 
 export function leftClick(action: () => void) {
   return (event: MouseEvent) => {
@@ -189,10 +214,9 @@ export function countLabels(stats: CountsProps & Pick<Statistics, "operations">,
     stats.estimatedAdditions, stats.unknownAdditions)
   const removed = label("-", stats.deletions + stats.reconstructedDeletions,
     stats.estimatedDeletions, stats.unknownDeletions)
-  if (format.width === undefined || countsWidth({ added, removed }) <= format.width) return { added, removed }
-  const cells = format.width - Number(!!added && !!removed)
-  const left = Math.min(added.length, Math.max(Math.floor(cells / 2), cells - removed.length))
-  return { added: fitCount(added, left), removed: fitCount(removed, cells - left) }
+  if (format.width === undefined) return { added, removed }
+  const columns = fitCountColumns({ added: added.length, removed: removed.length }, format.width)
+  return { added: fitCount(added, columns.added), removed: fitCount(removed, columns.removed) }
 }
 
 export function countColumns(stats: Iterable<Statistics>, format?: CountFormat): CountColumns {
@@ -210,6 +234,13 @@ export function countsWidth(labels: CountColumns | { added: string; removed: str
   return cells(labels.added) + cells(labels.removed) + Number(!!labels.added && !!labels.removed)
 }
 
+export function fitCountColumns(columns: CountColumns, width: number): CountColumns {
+  if (countsWidth(columns) <= width) return columns
+  const cells = Math.max(0, width - Number(columns.added > 0 && columns.removed > 0))
+  const added = Math.min(columns.added, Math.max(Math.floor(cells / 2), cells - columns.removed))
+  return { added, removed: cells - added }
+}
+
 export function Counts(props: {
   context: Context
   stats: CountsProps & Pick<Statistics, "operations">
@@ -217,14 +248,18 @@ export function Counts(props: {
   format?: CountFormat
   selectable?: boolean
 }) {
-  const labels = createMemo(() => countLabels(props.stats, props.format))
+  const labels = createMemo(() => {
+    const { added, removed } = countLabels(props.stats, props.format)
+    const columns = props.columns
+    return columns ? { added: fitCount(added, columns.added), removed: fitCount(removed, columns.removed) } : { added, removed }
+  })
   return (
     <box flexDirection="row" gap={1} flexShrink={0}>
-      <Show when={props.columns?.added || labels().added}>
+      <Show when={props.columns?.added ?? labels().added}>
         <text fg={props.context.theme.diff.highlight.added} width={props.columns?.added} selectable={props.selectable ?? true}
           wrapMode="none" textAlign="right">{labels().added}</text>
       </Show>
-      <Show when={props.columns?.removed || labels().removed}>
+      <Show when={props.columns?.removed ?? labels().removed}>
         <text fg={props.context.theme.diff.highlight.removed} width={props.columns?.removed} selectable={props.selectable ?? true}
           wrapMode="none" textAlign="right">{labels().removed}</text>
       </Show>

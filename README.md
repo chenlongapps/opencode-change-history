@@ -68,6 +68,17 @@ OpenCode installs the package and loads its `./tui` TSX entry. A global npm inst
 | **Change history** in a wide terminal | Files on the left; the selected file's numbered edit history and diff on the right. Drag the divider to resize the file list. |
 | **Change history** in a narrow terminal | One pane at a time. Open a file to see its history and diff, then use **‹ Files** to return. |
 
+The last column of each file row in **Changes** and in both **Change history** file views shows the latest recorded operation for that path. Folders have no marker. Each timeline entry shows its own operation. These markers describe the recorded history; they do not report the file's current state or the net change across the session.
+
+| Marker | Recorded operation |
+| --- | --- |
+| `A` | Added |
+| `M` | Modified |
+| `D` | Deleted |
+| `R` | Renamed / Moved |
+| `W` | Write, when the record doesn't establish whether it created or overwrote the file |
+| `?` | Unknown operation type (separate from `?` in the line counts) |
+
 ### Update
 
 The installation example uses `@latest` so OpenCode can manage updates. If you pin a version in `cli.json`, update it by replacing it with a newer compatible version. See [OpenCode's plugin documentation](https://opencode.ai/docs/plugins#manage).

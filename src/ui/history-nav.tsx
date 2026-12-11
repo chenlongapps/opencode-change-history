@@ -1,6 +1,8 @@
 import { createMemo, createSignal, For, Show } from "solid-js"
 import type { RecordedChange } from "../core/types"
-import { Counts, createHover, hasHunks, hoverBackground, leftClick, tint, type PaneProps } from "./presentation"
+import {
+  ChangeMark, changeKinds, changeMarkWidth, Counts, createHover, hasHunks, hoverBackground, leftClick, tint, type PaneProps,
+} from "./presentation"
 
 const minTabWidth = 12
 const maxTabWidth = 20
@@ -8,14 +10,14 @@ const tabGap = 1
 const arrowWidth = 2
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
 const shortClock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
-const kinds: Partial<Record<RecordedChange["kind"], string>> = { added: "Created", deleted: "Deleted", moved: "Moved" }
 
 function recordMetadata(change: RecordedChange) {
   const time = clock.format(change.time)
   const minutes = `${change.timeSource === "start" ? "~" : ""}${shortClock.format(change.time)}`
   const turn = `T${change.turn ?? "?"}`
   const started = change.timeSource === "start"
-  const kind = kinds[change.kind]
+  const kind = change.kind === "added" || change.kind === "deleted" || change.kind === "moved"
+    ? changeKinds[change.kind].name : ""
   const unknown = Number(change.additions === undefined && change.estimatedAdditions === undefined) +
     Number(change.deletions === undefined && change.estimatedDeletions === undefined)
   const estimated = change.estimatedAdditions !== undefined || change.estimatedDeletions !== undefined
@@ -68,7 +70,7 @@ export function HistoryNav(props: PaneProps & {
 }) {
   const theme = () => props.context.theme.surface("dialog")
   const count = () => props.changes.length
-  const arrowCells = () => props.width >= 6 ? arrowWidth : 1
+  const arrowCells = () => props.width >= 6 ? arrowWidth : Number(props.width >= 3)
   const available = () => props.width - 2 * arrowCells()
   const slots = () => Math.max(0, Math.min(count(), Math.floor((available() + tabGap) / (minTabWidth + tabGap))))
   const tabWidth = () => slots() ? Math.min(maxTabWidth, Math.floor((available() + tabGap) / slots()) - tabGap) : 0
@@ -119,7 +121,7 @@ export function HistoryNav(props: PaneProps & {
     const enabled = () => props.selected + delta >= 0 && props.selected + delta < count()
     const hover = createHover()
     return (
-      <box width={arrowCells()} height="100%" flexShrink={0} justifyContent="center"
+      <box width={arrowCells()} height="100%" flexShrink={0} justifyContent="center" overflow="hidden"
         alignItems={delta < 0 ? "flex-start" : "flex-end"}
         backgroundColor={hover.hovered() && enabled() ? hoverBackground(theme()) : undefined}
         onMouseOver={hover.onMouseOver} onMouseOut={hover.onMouseOut}
@@ -159,19 +161,25 @@ export function HistoryNav(props: PaneProps & {
     return shortStatus.length <= props.width ? shortStatus : shortStatus.replace(" · Unknown", " ?")
   }
   const compactLabel = () => `#${props.selected + 1}`
-  const compactCountsWidth = () => available() - compactLabel().length - 1
+  const compactGap = () => available() >= 3 ? tabGap : 0
+  const compactCountsWidth = () => available() - compactLabel().length - changeMarkWidth - 2 * compactGap()
 
   return (
     <box flexShrink={0} overflow="hidden">
       <box flexDirection="row" height={slots() ? 3 : 1} flexShrink={0} overflow="hidden">
         {arrow("‹", -1)}
         <box flexGrow={1} minWidth={0} flexDirection="row" justifyContent="center" alignItems="center"
-          gap={tabGap} overflow="hidden" onMouseDown={leftClick(props.focus)}>
+          gap={slots() ? tabGap : compactGap()} overflow="hidden" onMouseDown={leftClick(props.focus)}>
           <Show when={slots()} fallback={
             <>
-              <text minWidth={0} flexShrink={1} wrapMode="none" truncate selectable={false} fg={colors().accent}>
-                {compactLabel()}
-              </text>
+              <Show when={available() > changeMarkWidth}>
+                <text minWidth={0} flexShrink={1} wrapMode="none" truncate selectable={false} fg={colors().accent}>
+                  {compactLabel()}
+                </text>
+              </Show>
+              <Show when={available() >= changeMarkWidth}>
+                <ChangeMark theme={theme()} kind={props.changes[props.selected].kind} />
+              </Show>
               <Show when={compactCountsWidth() >= 5}>
                 <Counts context={props.context} stats={editStats(props.changes[props.selected])} selectable={false}
                   format={{ showUnknown: true, width: compactCountsWidth() }} />
@@ -191,9 +199,11 @@ export function HistoryNav(props: PaneProps & {
                       props.focus()
                       select(index)
                     })}>
-                    <text height={1} wrapMode="none" selectable={false} fg={active() ? colors().accent : theme().text.muted}>
-                      {`#${index + 1}`}
-                    </text>
+                    <box flexDirection="row" height={1} maxWidth="100%" gap={tabGap}>
+                      <text minWidth={0} flexShrink={1} wrapMode="none" truncate selectable={false}
+                        fg={active() ? colors().accent : theme().text.muted}>{`#${index + 1}`}</text>
+                      <ChangeMark theme={theme()} kind={props.changes[index].kind} />
+                    </box>
                     <Counts context={props.context} stats={editStats(props.changes[index])} selectable={false}
                       format={{ showUnknown: true, width: tabWidth() }} />
                     <text height={1} wrapMode="none" selectable={false} fg={active() ? colors().accent : colors().line}>

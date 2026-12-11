@@ -291,10 +291,13 @@ test("includes file changes from subagent sessions and hides them under parent u
     feed.emit({ ...base, id: "evt_clear", type: "session.revert.cleared", data: { sessionID: ses } })
     expect((await states.ready((state) => !state.history.staged)).history.operations).toBe(1)
 
-    transcripts[child].push(assistant("msg_child_2", edit("child_edit_2", "b.ts")))
-    feed.emit(success("msg_child_2", "child_edit_2", child))
+    transcripts[child].push(assistant("msg_child_2",
+      completed("child_edit_2", "write", { path: "a.ts", content: "one\n" }, "Done")))
+    const write = success("msg_child_2", "child_edit_2", child)
+    feed.emit({ ...write, data: { ...write.data, content: [{ type: "text", text: "Done" }] } })
     const live = await states.ready((state) => state.history.operations === 2)
-    expect(live.history.files.map((file) => file.path)).toContain(`/${child}/b.ts`)
+    expect(live.history.files).toHaveLength(1)
+    expect(live.history.files[0].changes.map((change) => change.kind)).toEqual(["modified", "write"])
     expect(live.history.files.every((file) => file.changes.every((change) => change.turn === 1))).toBe(true)
   } finally {
     history.dispose()

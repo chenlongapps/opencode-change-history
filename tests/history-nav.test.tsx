@@ -15,10 +15,13 @@ const background = RGBA.fromHex("#181818")
 const hoverBackground = RGBA.fromHex("#2a2a2a")
 const added = RGBA.fromHex("#a0d070")
 const removed = RGBA.fromHex("#f07090")
+const warning = RGBA.fromHex("#e6bc60")
+const keyword = RGBA.fromHex("#d0a0f0")
 const theme = {
-  text: { base, muted, faint, feedback: { info: { base: accent }, warning: { base } } },
+  text: { base, muted, faint, feedback: { info: { base: accent }, warning: { base: warning } } },
   background: { base: background, raised: { base: background, high: hoverBackground } },
   diff: { highlight: { added, removed } },
+  syntax: { keyword },
   surface: () => theme,
 }
 
@@ -94,6 +97,32 @@ test.each([
   expect(diff).toStartWith("Diff starts here")
 })
 
+test("each timeline entry keeps its own themed operation marker in tabs and compact navigation", async () => {
+  const kinds = [
+    ["added", "A", added], ["modified", "M", warning], ["deleted", "D", removed],
+    ["moved", "R", accent], ["write", "W", keyword], ["unknown", "?", muted],
+  ] as const
+  await using ui = await history(kinds.map(([kind], index) => change(index + 1, { kind })), 94)
+  const row = ui.rows()[0]
+  for (const [index, [, mark, color]] of kinds.entries()) {
+    const label = `#${index + 1} ${mark}`
+    expect(row).toContain(label)
+    const x = row.indexOf(label) + label.length - 1
+    expect(ui.at(x, 0)?.fg).toEqual(color)
+    expect(ui.at(x, 0)?.bg).toEqual(ui.at(x - 1, 0)?.bg)
+  }
+
+  await ui.resize(10)
+  expect(ui.rows()[0]).toContain("#6 ?")
+  await ui.mockMouse.click(0, 0)
+  for (const [, mark] of kinds.toReversed().slice(1)) {
+    expect(ui.rows()[0]).toContain(`#${ui.selected() + 1} ${mark}`)
+    if (ui.selected() > 0) await ui.press("left")
+  }
+  await ui.resize(1)
+  expect(ui.rows()[0]).toBe("A")
+})
+
 test("slides only at the edges, keeps the tab visible on resize and clicks any tab cell", async () => {
   await using ui = await history(Array.from({ length: 100 }, (_, index) => change(index + 1)), 55)
   const x = ui.rows()[2].indexOf("─")
@@ -158,7 +187,7 @@ test("renders submitted-write estimates as approximate counts and status", async
   await ui.mockMouse.click(x, 0)
   await ui.flush()
   const status = ui.rows().join("\n")
-  expect(status).toContain("Created")
+  expect(status).toContain("Added")
   expect(status).toContain("Partial preview")
   expect(status).toContain("Estimated counts")
 })

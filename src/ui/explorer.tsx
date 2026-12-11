@@ -4,8 +4,8 @@ import type { FileHistory } from "../core/types"
 import { externalID, fileID, fileTree, sortFiles, sortModes, visibleTree, type Folder, type Row, type SortMode } from "./file-tree"
 import type { TreeMetrics } from "./layout"
 import {
-  Counts, countColumns, countsWidth, createHover, hoverColor, inline, keepScrollPosition, leftClick, middleEllipsis,
-  type PaneProps,
+  ChangeMark, changeMarkWidth, Counts, countColumns, countsWidth, createHover, fitCountColumns, hoverColor,
+  inline, keepScrollPosition, latestChangeKind, leftClick, middleEllipsis, type PaneProps,
 } from "./presentation"
 
 const countFormat = { hideZero: true, showUnknown: true } as const
@@ -112,7 +112,12 @@ export function Explorer(props: PaneProps & {
   const sortHover = createHover()
   const [width, setWidth] = createSignal(0)
   const shortcut = (key: string) => width() >= 22 ? `${key} ` : ""
-  const statsWidth = createMemo(() => countsWidth(model.columns()))
+  const markWidth = () => Math.min(width(), changeMarkWidth)
+  const prefixWidth = () => Math.min(2, Math.max(0, width() - markWidth() - 1))
+  const gap = () => width() >= 5 ? 1 : 0
+  // Fit both count columns together after reserving the marker and a cell for the name.
+  const columns = createMemo(() => fitCountColumns(model.columns(), width() - prefixWidth() - markWidth() - 2 * gap() - 1))
+  const statsWidth = createMemo(() => countsWidth(columns()))
   const ids = createMemo(() => [...model.entries().keys()])
   const activeID = createMemo(() => props.activePath === undefined ? undefined : fileID(props.activePath))
   let scroll: ScrollBoxRenderable | undefined
@@ -224,7 +229,7 @@ export function Explorer(props: PaneProps & {
               const current = row()
               const depth = model.mode() === "Tree" ? current.depth : Number(current.kind === "file" && current.external)
               return Math.min(depth * 2, Math.floor(width() / 5),
-                Math.max(0, Math.floor((width() - statsWidth() - 8) / 2)))
+                Math.max(0, Math.floor((width() - statsWidth() - markWidth() - 8) / 2)))
             }
             const name = () => {
               const current = row()
@@ -234,10 +239,10 @@ export function Explorer(props: PaneProps & {
               const current = row()
               return current.kind === "file" ? current.file : undefined
             }
-            const labelWidth = () => Math.max(0, width() - indent() - 2 - 1 -
-              (file() && statsWidth() ? statsWidth() + 1 : 0))
+            const labelWidth = () => width() - indent() - prefixWidth() - markWidth() - gap() -
+              (file() && statsWidth() ? statsWidth() + gap() : 0)
             return (
-              <box id={id} height={1} flexShrink={0} flexDirection="row" gap={1} paddingRight={1} overflow="hidden"
+              <box id={id} width="100%" height={1} flexShrink={0} flexDirection="row" gap={gap()} overflow="hidden"
                 onMouseOver={() => setHover(true)} onMouseOut={() => setHover(false)}
                 backgroundColor={selected() && props.focused ? theme().background.raised.high
                   : active() || hover() ? theme().background.raised.base : undefined}
@@ -246,7 +251,7 @@ export function Explorer(props: PaneProps & {
                   activate(row())
                 })}>
                 <box flexGrow={1} minWidth={0} flexDirection="row" paddingLeft={indent()}>
-                  <text width={2} flexShrink={0} selectable={false}
+                  <text width={prefixWidth()} flexShrink={0} wrapMode="none" selectable={false}
                     fg={selected() && props.focused ? theme().text.feedback.info.base : theme().text.muted}>
                     {row().kind === "folder" ? (model.collapsed().has(id) ? "▸" : "▾") : " "}
                   </text>
@@ -256,7 +261,10 @@ export function Explorer(props: PaneProps & {
                   </text>
                 </box>
                 <Show when={statsWidth() ? file() : undefined}>
-                  {(item) => <Counts context={props.context} stats={item()} columns={model.columns()} format={countFormat} />}
+                  {(item) => <Counts context={props.context} stats={item()} columns={columns()} format={countFormat} />}
+                </Show>
+                <Show when={markWidth() ? file() : undefined} fallback={<box width={markWidth()} flexShrink={0} />}>
+                  {(item) => <ChangeMark theme={theme()} kind={latestChangeKind(item())} />}
                 </Show>
               </box>
             )

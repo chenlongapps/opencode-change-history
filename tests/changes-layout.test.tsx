@@ -2,12 +2,14 @@ import { expect, test } from "bun:test"
 import { RGBA } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { createSignal, Show } from "solid-js"
-import { sumStatistics } from "../src/core/history"
+import { aggregate, sumStatistics } from "../src/core/history"
+import { parseMessage } from "../src/core/parser"
 import type { FileHistory } from "../src/core/types"
 import type { HistoryState } from "../src/session-history"
 import { ChangesDialog } from "../src/ui/changes"
 import { createExplorer, Explorer } from "../src/ui/explorer"
 import type { Context } from "../src/ui/presentation"
+import { assistant, completed, edit } from "./fixtures/messages"
 
 const base = RGBA.fromHex("#eeeeee")
 const muted = RGBA.fromHex("#aaaaaa")
@@ -69,18 +71,18 @@ test("file rows reserve both count columns, hide known zeroes and ellipsize the 
     })
   }
   expect(line("changes-")).toContain("…")
-  expect(line("changes-")).toMatch(/\+2\s+-1$/)
+  expect(line("changes-")).toMatch(/\+2\s+-1 \?$/)
   const testNav = rows.find((row) => row.includes("+160")) ?? ""
-  expect(testNav).toMatch(/\+160\s+-7$/)
-  expect(line("timeline.tsx")).toMatch(/\s-224$/)
+  expect(testNav).toMatch(/\+160\s+-7 \?$/)
+  expect(line("timeline.tsx")).toMatch(/\s-224 \?$/)
   expect(line("timeline.tsx")).not.toContain("+0")
-  expect(line("unknown.ts")).toMatch(/\?\s+\?$/)
+  expect(line("unknown.ts")).toMatch(/\?\s+\? \?$/)
   expect(line("unknown.ts")).not.toContain("+0")
 
   const counted = [line("changes-"), testNav, line("timeline.tsx"), line("unknown.ts")]
   expect(new Set(counted.map((row) => Bun.stringWidth(row))).size).toBe(1)
   expect(line("timeline.tsx").indexOf("-224")).toBe(line("timeline.tsx").lastIndexOf("-224"))
-  expect(line("timeline.tsx").endsWith("-224")).toBe(true)
+  expect(line("timeline.tsx")).toEndWith("-224 ?")
 
   const treeY = rows.findIndex((row) => row.includes("v Tree"))
   expect(treeY).toBeGreaterThanOrEqual(0)
@@ -118,6 +120,45 @@ test("deep paths, wide characters and large counts survive a terminal resize", a
   expect(frame).toContain("+123456")
   expect(frame).toContain("-987654")
   expect(frame.split("\n").every((line) => Bun.stringWidth(line) <= 60)).toBe(true)
+})
+
+test("tree and flat lists keep aligned operation markers through updates and narrow resizes", async () => {
+  const context = { theme, keymap: { layer: () => {} } } as unknown as Context
+  const path = "src/中文文件.ts"
+  const initial = parseMessage("ses_one", assistant("msg_write",
+    completed("write", "write", { path, content: "const timeout = 3000\n" }, `Created file successfully: ${path}`),
+    completed("other", "execute", {}, "Done", { files: [{ file: "other.ts", additions: 123_456, deletions: 56_789 }] }),
+  ))
+  const later = parseMessage("ses_one", assistant("msg_edit", edit("later", path)))
+  const [current, setCurrent] = createSignal(aggregate([initial], "/work").files)
+  const model = createExplorer(current, () => "/work")
+  const [width, setWidth] = createSignal(34)
+  await using ui = await testRender(() => (
+    <box width={width()} height={10}>
+      <Explorer context={context} model={model} focused={false} focus={() => {}} preview={() => {}} open={() => {}} />
+    </box>
+  ), { width: 34, height: 10 })
+  await ui.flush()
+  const rows = () => ui.captureCharFrame().split("\n").map((row) => row.trimEnd())
+  const marks = () => rows().filter((row) => / [AM?]$/.test(row))
+  expect(marks().map((row) => row.at(-1)).sort()).toEqual(["?", "A"])
+  expect(rows().find((row) => row.includes("src"))?.trim()).toBe("▾ src")
+  expect(new Set(marks().map((row) => Bun.stringWidth(row))).size).toBe(1)
+
+  model.toggleMode()
+  setCurrent(aggregate([initial, later], "/work").files)
+  await ui.flush()
+  expect(rows().some((row) => row.includes("src/") && row.endsWith(" M"))).toBe(true)
+  expect(marks().map((row) => row.at(-1)).sort()).toEqual(["?", "M"])
+
+  setWidth(12)
+  ui.resize(12, 10)
+  await ui.flush()
+  const narrow = marks()
+  expect(narrow.map((row) => row.at(-1)).sort()).toEqual(["?", "M"])
+  expect(new Set(narrow.map((row) => Bun.stringWidth(row))).size).toBe(1)
+  expect(narrow.every((row) => row.includes("…"))).toBe(true)
+  expect(rows().every((row) => Bun.stringWidth(row) <= 12)).toBe(true)
 })
 
 test("hovers clickable key hints", async () => {

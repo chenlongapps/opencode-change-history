@@ -5,8 +5,8 @@ import { externalID, fileTree, sortFiles, visibleTree, type Folder, type Row } f
 import { createMotionClock, createRollingStats, createRollingValue, type MotionClock } from "./motion"
 import { FlashTween } from "./tween"
 import {
-  Counts, countColumns, countsWidth, createHover, HistoryStatus, hoverBackground, inline, leftClick, pathTail,
-  plural, tint, Totals, useHistory,
+  ChangeMark, changeMarkWidth, Counts, countColumns, countsWidth, createHover, fitCountColumns, HistoryStatus,
+  hoverBackground, inline, latestChangeKind, leftClick, pathTail, plural, tint, Totals, useHistory,
   type Context, type CountColumns, type HistoryProps,
 } from "./presentation"
 
@@ -93,24 +93,33 @@ function SidebarRow(props: {
   onCleanup(() => props.clock.release(flashTicker))
   const background = () => flashBackground(theme(), tone(), flashLevel()) ??
     (hover() ? hoverBackground(theme()) : undefined)
+  const file = () => props.row.kind === "file" ? props.row.file : undefined
+  const markWidth = () => Math.min(props.width, changeMarkWidth)
   const countWidth = () => props.stats ? countsWidth(props.columns) : 0
-  const stacked = () => countWidth() > 0 && props.width <= countWidth()
+  const stacked = () => countWidth() > 0 && props.width <= countWidth() + markWidth()
+  const inlineCounts = () => stacked() ? 0 : countWidth()
+  const markSpace = () => markWidth() + Number(props.width - markWidth() - inlineCounts() > 1)
+  const columns = () => fitCountColumns(props.columns, props.width)
   const label = createMemo(() => {
-    const available = props.width - countWidth()
-    const width = stacked() ? props.width : available - Number(countWidth() > 0 && available > 1)
-    return treeLabel(props.row, props.collapsed, width)
+    const available = props.width - markSpace() - inlineCounts()
+    return treeLabel(props.row, props.collapsed, available - Number(inlineCounts() > 0 && available > 1))
   })
   return (
     <box flexDirection={stacked() ? "column" : "row"} justifyContent="space-between" flexShrink={0}
-      height={stacked() ? 2 : 1} overflow="hidden"
+      height={stacked() ? 2 : 1} paddingRight={stacked() ? 0 : markSpace()} overflow="hidden"
       backgroundColor={background()}
       onMouseOver={() => setHover(true)} onMouseOut={() => setHover(false)} onMouseUp={leftClick(props.activate)}>
       <text height={1} flexShrink={1} minWidth={0} wrapMode="none" selectable={false}
         fg={props.row.kind === "file" ? theme().text.base : theme().text.muted}>
         <span style={{ fg: theme().border.base }}>{label().prefix}</span>{label().marker}{label().name}
       </text>
-      <Show when={countWidth() ? props.stats : undefined}>
-        {(_stats) => <Counts context={props.context} stats={rolling()} columns={props.columns} format={countFormat} />}
+      <Show when={countsWidth(columns()) ? props.stats : undefined}>
+        {(_stats) => <Counts context={props.context} stats={rolling()} columns={columns()} format={countFormat} />}
+      </Show>
+      <Show when={markWidth() ? file() : undefined}>
+        {(item) => <box position="absolute" top={0} right={0} width={changeMarkWidth} height={1}>
+          <ChangeMark theme={theme()} kind={latestChangeKind(item())} />
+        </box>}
       </Show>
     </box>
   )

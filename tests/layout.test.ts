@@ -74,7 +74,7 @@ describe("split layout", () => {
     expect(splitLayout({ width: 100, columns, metrics, preferred: 90 }).tree).toBe(71)
     expect(clampTreeWidth(90, 60)).toBe(31)
     expect(clampTreeWidth(1, 100)).toBe(splitBounds(100).min)
-    expect(clampTreeWidth(1, 100, { added: 7, removed: 7 })).toBe(19)
+    expect(clampTreeWidth(1, 100, { added: 7, removed: 7 })).toBe(20)
     expect(splitLayout({ width: 100, columns, metrics, preferred: 40 }).detail).toBe(59)
   })
 })

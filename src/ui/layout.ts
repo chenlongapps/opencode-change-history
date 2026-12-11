@@ -1,4 +1,4 @@
-import type { CountColumns } from "./presentation"
+import { changeMarkWidth, type CountColumns } from "./presentation"
 
 /** The tree never gets narrower than this when the dialog has room. */
 export const treeMinWidth = 18
@@ -46,7 +46,7 @@ export function splitBounds(width: number) {
 export function clampTreeWidth(width: number, content: number, columns?: CountColumnsLike) {
   const bounds = splitBounds(content)
   const stats = columns ? columnsWidth(columns) : 0
-  const min = Math.min(bounds.max, Math.max(bounds.min, stats ? stats + 4 : 0))
+  const min = Math.min(bounds.max, Math.max(bounds.min, stats ? stats + 4 + changeMarkWidth : 0))
   if (!Number.isFinite(width)) return min
   return Math.max(min, Math.min(bounds.max, Math.floor(width)))
 }
@@ -61,7 +61,7 @@ export function autoTreeWidth(input: {
   if (!content) return 0
   const stats = columnsWidth(input.columns)
   const indent = indentWidth(input.metrics.depth, content)
-  const structural = indent + 3 + (stats ? stats + 1 : 0) + minimumNameWidth
+  const structural = indent + 3 + changeMarkWidth + (stats ? stats + 1 : 0) + minimumNameWidth
   const desired = structural - minimumNameWidth +
     Math.max(minimumNameWidth, sample(input.metrics.names, nameSampleWidth))
   // Keep the suggested 25%-40% range, but never squeeze out the indentation,
