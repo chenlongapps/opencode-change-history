@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-17
+
+### Fixed
+
+- Fix npm optional peer resolution with the OpenTUI versions used by OpenCode 2.5.1 and 2.6.0, while preserving support for 2.4.2.
+- Document verified Linux TUI compatibility on OpenCode 2.5.1 and 2.6.0.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added
@@ -133,7 +140,8 @@ Initial public release for OpenCode CLI v2.4.2.
 - Some writes have no recorded diff. Creation estimates are shown separately from confirmed counts.
 - OpenCode V1 cannot load the plugin, and the package provides no Desktop or web UI.
 
-[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.2.1
 [0.2.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.2.0
 [0.1.6]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.6
 [0.1.5]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.5

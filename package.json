@@ -1,6 +1,6 @@
 {
   "name": "opencode-change-history",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Browse recorded file changes and diffs for the current OpenCode terminal session.",
   "type": "module",
   "author": "Chenlong (https://github.com/chenlongapps)",
@@ -56,8 +56,8 @@
     "@opencode/theme": "2.4.2"
   },
   "peerDependencies": {
-    "@opentui/core": "0.9.9",
-    "@opentui/solid": "0.9.9",
+    "@opentui/core": "0.9.9 || 0.9.13 || 0.9.18",
+    "@opentui/solid": "0.9.9 || 0.9.13 || 0.9.18",
     "solid-js": "1.9.17"
   },
   "peerDependenciesMeta": {

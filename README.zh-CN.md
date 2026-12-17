@@ -148,7 +148,7 @@ Diff 使用带资源预算的线性空间 Myers 算法。整文件完全不同�
 
 ## 兼容版本
 
-本版本面向 **OpenCode CLI v2.4.2**（OpenCode V2、OpenTUI 0.9.9、Solid 1.9.17）。本次发布验证不覆盖其他 OpenCode 版本或平台。OpenCode V1 不能作为宿主，本包也不提供桌面端或网页端界面。
+本插件面向 **OpenCode 2 CLI**。原发布目标为 v2.4.2（OpenTUI 0.9.9）；另在 Linux x86-64 伪终端中实测了 v2.5.1（OpenTUI 0.9.13）和 v2.6.0（OpenTUI 0.9.18），Solid 均为 1.9.17。测试覆盖实时文件变更、Diff 弹窗、终端尺寸切换及重新打开已有会话。其他版本和平台未验证。OpenCode V1 不能作为宿主，本包也不提供桌面端或网页端界面。
 
 子会话同步依据 v2.4.2 的[会话列表及游标实现](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/session.ts)、[原生子代理工具](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/tool/plugin/subagent.ts)和[会话事件结构](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/session-event.ts)，通过 `@opencode/client` 2.4.2 调用。
 

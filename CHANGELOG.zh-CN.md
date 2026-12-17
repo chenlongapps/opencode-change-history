@@ -9,6 +9,13 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-17
+
+### 修复
+
+- 修复 npm 与 OpenCode 2.5.1、2.6.0 所用 OpenTUI 版本的可选对等依赖冲突，保留 2.4.2 支持。
+- 补充 OpenCode 2.5.1、2.6.0 在 Linux 终端中的实测兼容性说明。
+
 ## [0.2.0] - 2026-12-11
 
 ### 新增
@@ -133,7 +140,8 @@
 - 部分写入没有记录 Diff，创建估算与确认行数分开显示。
 - OpenCode V1 无法加载本插件，本包不提供桌面端或网页端界面。
 
-[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.2.1
 [0.2.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.2.0
 [0.1.6]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.6
 [0.1.5]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.5

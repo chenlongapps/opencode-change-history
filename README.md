@@ -148,7 +148,7 @@ Set `OPENCODE_CHANGE_HISTORY_DEBUG=1` to log reconstruction summaries and incomp
 
 ## Compatibility
 
-This release targets **OpenCode CLI v2.4.2** (OpenCode V2, OpenTUI 0.9.9, Solid 1.9.17). Other OpenCode versions and platforms are not covered by the release verification. OpenCode V1 is not supported as a host. This package has no Desktop or web UI.
+This plugin targets the **OpenCode 2 CLI**. The original release targeted v2.4.2 (OpenTUI 0.9.9); Linux x86-64 PTY compatibility was also verified on v2.5.1 (OpenTUI 0.9.13) and v2.6.0 (OpenTUI 0.9.18), with Solid 1.9.17. The checks cover live file history, the diff dialog, resize and reopening a saved session. Other versions and platforms were not verified. OpenCode V1 is not supported as a host. This package has no Desktop or web UI.
 
 Subagent synchronization follows the v2.4.2 [session list and cursor implementation](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/session.ts), [native subagent tool](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/tool/plugin/subagent.ts), and [event schemas](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/schema/src/session-event.ts), as exposed by `@opencode/client` 2.4.2.
 

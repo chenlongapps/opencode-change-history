@@ -17,8 +17,8 @@
         "typescript": "^6.0.0",
       },
       "peerDependencies": {
-        "@opentui/core": "0.9.9",
-        "@opentui/solid": "0.9.9",
+        "@opentui/core": "0.9.9 || 0.9.13 || 0.9.18",
+        "@opentui/solid": "0.9.9 || 0.9.13 || 0.9.18",
         "solid-js": "1.9.17",
       },
       "optionalPeers": [
