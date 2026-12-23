@@ -9,6 +9,12 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-23
+
+### 变更
+
+- **Changes** 侧边栏只保留状态行（`Loading changes…`、错误消息、`No recorded file changes.`）。推断操作、基线冲突、重建行数和暂存撤销的说明只在 **Change history** 头部显示，侧边栏不再重复。
+
 ## [0.3.0] - 2026-12-23
 
 ### 新增
@@ -152,7 +158,8 @@
 - 部分写入没有记录 Diff，创建估算与确认行数分开显示。
 - OpenCode V1 无法加载本插件，本包不提供桌面端或网页端界面。
 
-[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.3.1
 [0.3.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.3.0
 [0.2.1]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.2.1
 [0.2.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.2.0

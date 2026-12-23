@@ -462,7 +462,7 @@ test("sidebar clicks and the leader command open history; switching sessions ref
   expect(switched).not.toContain("Change history")
 })
 
-test("inferred lines share the sidebar totals, ratio and aligned columns with no duplicate warnings", async () => {
+test("inferred lines share the sidebar totals and ratio while diagnostics stay in the dialog", async () => {
   const stats = aggregate([parseMessage("s", assistant("m",
     completed("w", "write", { path: "a.txt", content: "a\n".repeat(10) }, "Created file successfully: a.txt"),
     completed("rm", "shell", { command: "rm a.txt" }, "", { exit: 0 })))], "/work")
@@ -471,7 +471,7 @@ test("inferred lines share the sidebar totals, ratio and aligned columns with no
   expect(ui.line("a.txt")).toMatch(/\+10\s+-10 D$/)
   const spans = ui.captureSpans().lines.flatMap((line) => line.spans)
   expect(spans.filter((span) => /^━+$/.test(span.text)).map((span) => span.width)).toEqual([18, 18])
-  expect(spans.find((span) => span.text.includes("1 inferred change"))?.fg).toEqual(muted)
+  expect(ui.captureCharFrame()).not.toContain("inferred")
   expect(ui.captureCharFrame()).not.toMatch(/\?|Partial|incomplete|partial Diff/)
   const mixed = aggregate([parseMessage("s", assistant("more",
     completed("w", "write", { path: "a.txt", content: "a\n" }, "Created file successfully: a.txt"),
@@ -481,6 +481,6 @@ test("inferred lines share the sidebar totals, ratio and aligned columns with no
   await ui.settle()
   expect(ui.line("missing.txt")).toMatch(/^missing.txt\s+D$/)
   expect(ui.rows()[1]).toMatch(/^\+1 -1\s+3 edits$/)
-  expect(ui.captureCharFrame()).toContain("2 inferred · 1 uncounted")
+  expect(ui.captureCharFrame()).not.toMatch(/inferred|uncounted/)
   expect(ui.captureCharFrame()).not.toMatch(/\?|incomplete|partial Diff/)
 })

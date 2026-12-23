@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-23
+
+### Changed
+
+- The **Changes** sidebar keeps only its status line (`Loading changes…`, errors, `No recorded file changes.`). Inferred operations, baseline conflicts, reconstructed counts and staged-undo notes now appear only in the **Change history** header, so the sidebar no longer repeats them.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added
@@ -152,7 +158,8 @@ Initial public release for OpenCode CLI v2.4.2.
 - Some writes have no recorded diff. Creation estimates are shown separately from confirmed counts.
 - OpenCode V1 cannot load the plugin, and the package provides no Desktop or web UI.
 
-[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.3.1
 [0.3.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.3.0
 [0.2.1]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.2.1
 [0.2.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.2.0

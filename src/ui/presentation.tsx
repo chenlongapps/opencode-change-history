@@ -318,6 +318,11 @@ export function Summary(props: { context: Context; stats: Statistics; files?: nu
   )
 }
 
+/**
+ * One-line status shared by the sidebar and the dialog header. Statistical
+ * diagnostics (inferred operations, baseline conflicts, reconstructed counts)
+ * belong to the dialog's Summary, so the sidebar never repeats them.
+ */
 export function HistoryStatus(props: HistoryProps & { history?: History; compact?: boolean }) {
   const theme = () => props.context.theme
   const staged = () => props.history?.staged ? "Staged undo hides later edits" : ""
@@ -328,27 +333,12 @@ export function HistoryStatus(props: HistoryProps & { history?: History; compact
   }
   const message = () => props.compact ? [status(), staged()].filter(Boolean).join(" · ") : status()
   return (
-    <>
-      <Show when={message()}>
-        {(value) => <text wrapMode={props.compact ? "none" : "word"} truncate={props.compact}
-          fg={props.state.status === "error" ? theme().text.feedback.error.base : theme().text.muted}>
-          {value()}
-        </text>}
-      </Show>
-      <Show when={!props.compact && props.history && coverage(props.history, !!props.history.incomplete)}>
-        {(label) => <text fg={theme().text.muted}>{label()}</text>}
-      </Show>
-      <Show when={!props.compact && props.history?.reconstructed}>
-        {(count) => <text fg={theme().text.muted}>{`${count()} reconstructed from session history${
-          props.history!.reconstructedAdditions || props.history!.reconstructedDeletions
-            ? ` (+${props.history!.reconstructedAdditions}/-${props.history!.reconstructedDeletions})`
-            : ""
-        }`}</text>}
-      </Show>
-      <Show when={!props.compact && staged()}>
-        {(value) => <text fg={theme().text.muted}>{value()}</text>}
-      </Show>
-    </>
+    <Show when={message()}>
+      {(value) => <text wrapMode={props.compact ? "none" : "word"} truncate={props.compact}
+        fg={props.state.status === "error" ? theme().text.feedback.error.base : theme().text.muted}>
+        {value()}
+      </text>}
+    </Show>
   )
 }
 

@@ -123,10 +123,10 @@ Set `OPENCODE_CHANGE_HISTORY_DEBUG=1` to log reconstruction summaries and incomp
 - Successful `edit`, `patch`, `write`, migrated `apply_patch`, and tools such as Code Mode `execute` with explicit file-change metadata can contribute. Failed or unfinished calls do not count. [Inferred Shell operations](#shell-file-operations) also contribute line counts when enough session evidence exists.
 - Exact counts come from complete structured tool input, recorded native data, or a verified before/after state where that state is the metric. **Reconstructed** counts for edits/patches are exact and are not shown with `~`.
 - `~` marks a genuinely approximate value, such as truncated write content or a coarse Diff produced after the resource budget was exhausted.
-- Unknown counts stay blank. A missing count never adds zero to a record or hides a known value. The file list, totals and change bar combine exact (including reconstructed), inferred and estimated lines. Only estimates carry `~`. The summary identifies inferred operations and flags gaps once, for example **11 inferred · 1 uncounted**.
+- Unknown counts stay blank. A missing count never adds zero to a record or hides a known value. The file list, totals and change bar combine exact (including reconstructed), inferred and estimated lines. Only estimates carry `~`. The **Change history** header identifies inferred operations and flags gaps, for example **11 inferred · 1 uncounted**; the **Changes** sidebar only keeps its status line and never repeats these diagnostics.
 - **No Changes** means an operation was confirmed to write no text; an empty `write` is shown as **Empty file write**. A same-content overwrite is still a full write under operation-volume semantics.
-- A partial preview can accompany complete counts. Preview limits appear in the detail view. Missing native data and baseline conflicts still appear in the summary.
-- Staged undo hides the affected history until redo. Committed undo removes the history whose messages OpenCode deleted. Forks show the history OpenCode copied.
+- A partial preview can accompany complete counts. Preview limits appear in the detail view. Missing native data and baseline conflicts still appear in the **Change history** header.
+- Staged undo hides the affected history until redo, and the **Change history** header says so. Committed undo removes the history whose messages OpenCode deleted. Forks show the history OpenCode copied.
 
 ## Shell file operations
 

@@ -272,3 +272,26 @@ test("dialog totals, file header, cards and Shell detail agree without redundant
   expect(ui.captureCharFrame()).toContain("Shell · Inferred")
   expect(ui.captureCharFrame().split("\n").every((row) => Bun.stringWidth(row) <= 38)).toBe(true)
 })
+
+test("the dialog header keeps the inferred and uncounted diagnostics the sidebar omits", async () => {
+  const mixed = [file("/work/a.txt", {
+    operations: 2, additions: 1, inferred: 2, inferredAdditions: 1,
+    unknownAdditions: 1, incomplete: 1,
+  })]
+  const [state] = createSignal(ready(mixed))
+  const tokens = new Proxy({}, { get: () => base })
+  const colors = {
+    ...theme, hue: { accent: { 200: base } }, categorical: [{ 200: base }], syntax: tokens, markdown: tokens,
+    diff: { ...theme.diff, text: tokens, background: tokens, lineNumber: { text: base, background: tokens } },
+  }
+  await using ui = await testRender(() => {
+    const context = { renderer: useRenderer(), theme: colors, keymap: { layer: () => {} } } as unknown as Context
+    return <ChangesDialog context={context} state={state()} request={{ path: "/work/a.txt" }} close={() => {}} refresh={() => {}} />
+  }, { width: 128, height: 36 })
+  await ui.flush()
+  expect(ui.captureCharFrame()).toContain("2 inferred changes")
+  // The compact form is what a narrow dialog can fit; it used to live in the sidebar.
+  ui.resize(48, 24)
+  await ui.flush()
+  expect(ui.captureCharFrame()).toContain("2 inferred · 1 uncounted")
+})
