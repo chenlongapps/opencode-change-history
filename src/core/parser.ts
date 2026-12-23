@@ -1,5 +1,7 @@
 import { prefixedLines, snippet, unifiedCounts, parseHunks } from "./diff"
 import { patchOperations } from "./patch-input"
+import { reportShell } from "./diagnostics"
+import { parseShell, type ShellCandidate } from "./shell"
 import { parseFileRead } from "./read"
 import type { Change, ChangeKind, FileRead, PatchOperation, ToolInterval } from "./types"
 
@@ -31,11 +33,22 @@ export type Message = { readonly time?: { readonly created: number } } & (
 )
 
 type Detail = Omit<Change, "id" | "sessionID" | "messageID" | "toolCallID" | "tool" | "time" | "timeSource"> & {
+  shell?: ShellCandidate
   ordinal?: number
 }
 
+interface Listing {
+  id: string
+  sessionID: string
+  time: number
+  interval: ToolInterval
+  workdir?: string
+  files: string[]
+}
+
 export type ParsedEvent =
-  | { readonly type: "change"; readonly change: Change }
+  | { readonly type: "listing"; readonly listing: Listing }
+  | { readonly type: "change"; readonly change: Change; readonly shell?: ShellCandidate }
   | { readonly type: "read"; readonly read: FileRead }
 
 export interface ChildInvocation {
@@ -334,7 +347,12 @@ export function parseMessage(sessionID: string, message: Message): ParsedMessage
         confirmed: confirmed !== undefined, resumed: requested !== undefined, legacy,
       })
     }
-    if (state.status !== "completed") continue
+    const shellCall = tool.name === "shell" || tool.name === "bash"
+      ? { sessionID, messageID: message.id, toolCallID: tool.id } : undefined
+    if (state.status !== "completed") {
+      if (shellCall) reportShell(shellCall, "tool", state.status === "error" ? "tool_error" : "unfinished")
+      continue
+    }
     const time = tool.time.completed ?? tool.time.ran ?? tool.time.created
     const interval: ToolInterval = { start: tool.time.ran ?? tool.time.created, end: tool.time.completed }
     if (tool.name === "cd" && tool.executed !== true && time >= cwdTime) {
@@ -359,7 +377,29 @@ export function parseMessage(sessionID: string, message: Message): ParsedMessage
       continue
     }
     const details = toolDetails({ ...tool, state })
-    details.forEach(({ ordinal, ...detail }, index) => {
+    // Keep candidates out of confirmed changes until replay can check file evidence.
+    if (shellCall && (details.length || tool.executed === true)) {
+      reportShell(shellCall, "tool", details.length ? "native_changes" : "provider_execution")
+    } else if (shellCall) {
+      const result = parseShell(state.input, state.metadata ?? {}, state.content)
+      if ("reason" in result) {
+        reportShell(shellCall, "parse", result.reason)
+        continue
+      }
+      if ("files" in result) {
+        parsed.events.push({ type: "listing", listing: {
+          id: JSON.stringify([sessionID, message.id, tool.id]), sessionID, time, interval, ...result,
+        } })
+        continue
+      }
+      for (const shell of result.candidates) {
+        details.push({
+          shell, path: shell.path, previousPath: shell.operation === "mv" ? shell.from : undefined,
+          source: "inferred", kind: "unknown", diffQuality: "missing", countsQuality: "unknown",
+        })
+      }
+    }
+    details.forEach(({ ordinal, shell, ...detail }, index) => {
       const change: Change = {
         ...detail,
         // Ordinal within the tool result distinguishes multiple operations on one path.
@@ -372,8 +412,8 @@ export function parseMessage(sessionID: string, message: Message): ParsedMessage
         timeSource: tool.time.completed !== undefined ? "completion" : "start",
         interval,
       }
-      parsed.changes.push(change)
-      parsed.events.push({ type: "change", change })
+      if (!shell) parsed.changes.push(change)
+      parsed.events.push({ type: "change", change, ...(shell ? { shell } : {}) })
     })
   }
   return parsed

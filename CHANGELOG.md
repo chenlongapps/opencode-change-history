@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+### Added
+
+- Show inferred file operations from successful AI `rm`, `mv`, `cp`, `git rm` and `git mv` calls. Skip ambiguous targets and require per-path evidence for forced deletions. Details label Shell inference and optional deletion previews.
+- Recognize OpenCode 2.6.7 silent Shell results, verify ambiguous destinations from recorded long listings, and report skipped calls with redacted debug reasons.
+
+### Changed
+
+- Include inferred deletion, new-copy and overwrite lines in displayed counts and the change bar. Pure moves add no lines. Inherited contents remain separate from verified baselines.
+- Leave unknown counts blank, consolidate Shell and coverage notes, and show preview limits only in details.
+
 ## [0.2.1] - 2026-12-17
 
 ### Fixed
@@ -140,7 +152,8 @@ Initial public release for OpenCode CLI v2.4.2.
 - Some writes have no recorded diff. Creation estimates are shown separately from confirmed counts.
 - OpenCode V1 cannot load the plugin, and the package provides no Desktop or web UI.
 
-[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.3.0
 [0.2.1]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.2.1
 [0.2.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.2.0
 [0.1.6]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.6

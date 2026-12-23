@@ -7,14 +7,15 @@ import { openSessionHistory, type HistoryClient, type HistoryState } from "../sr
 
 const rootID = process.env.OPENCODE_HISTORY_INTEGRATION_SESSION
 
-test.skipIf(!rootID)("loads a real OpenCode 2.4.2 subagent tree through the public paginated API", async () => {
+test.skipIf(!rootID)("loads a real OpenCode session tree through the public paginated API", async () => {
   const endpoint = await Service.discover()
   if (!endpoint) throw new Error("No running OpenCode service")
   const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
-  expect((await client.server.info()).version).toBe("2.4.2")
+  expect(["2.4.2", "2.6.7"]).toContain((await client.server.info()).version)
 
   // Establish the reference set from server ancestry and actual projected tool results.
   const expected = new Set<string>()
+  const candidates = new Set<string>()
   const contributingChildren = new Set<string>()
   const subtree = new Set([rootID!])
   for (const sessionID of subtree) {
@@ -34,7 +35,11 @@ test.skipIf(!rootID)("loads a real OpenCode 2.4.2 subagent tree through the publ
     do {
       const page = await client.message.list(cursor ? { sessionID, cursor } : { sessionID, order: "desc" })
       for (const message of page.data) {
-        for (const change of parseMessage(sessionID, message).changes) {
+        const parsed = parseMessage(sessionID, message)
+        for (const event of parsed.events) {
+          if (event.type === "change" && event.shell) candidates.add(event.change.id)
+        }
+        for (const change of parsed.changes) {
           expected.add(change.id)
           if (sessionID !== rootID) contributingChildren.add(sessionID)
         }
@@ -65,7 +70,8 @@ test.skipIf(!rootID)("loads a real OpenCode 2.4.2 subagent tree through the publ
     return () => abort.abort()
   }, (state) => {
     if (state.status === "error") result.reject(new Error(state.message))
-    if (state.status === "ready" && state.history.operations >= expected.size) result.resolve(state)
+    if (state.status === "ready" && state.history.files.reduce((sum, file) =>
+      sum + file.changes.filter((change) => change.source !== "inferred").length, 0) >= expected.size) result.resolve(state)
   })
   const timeout = setTimeout(() => {
     const error = new Error("Real session history did not converge")
@@ -75,10 +81,15 @@ test.skipIf(!rootID)("loads a real OpenCode 2.4.2 subagent tree through the publ
   try {
     const [{ history }] = await Promise.all([result.promise, connected.promise])
     const changes = history.files.flatMap((file) => file.changes)
-    expect(new Set(changes.map((change) => change.id))).toEqual(expected)
-    expect(changes).toHaveLength(expected.size)
+    const recorded = changes.filter((change) => change.source !== "inferred")
+    expect(new Set(recorded.map((change) => change.id))).toEqual(expected)
+    expect(new Set(changes.map((change) => change.id)).size).toBe(changes.length)
     for (const change of changes) {
       expect(subtree.has(change.sessionID)).toBe(true)
+      if (change.source === "inferred") {
+        expect(candidates.has(change.id)).toBe(true)
+        expect(change.countsQuality).toBe(change.incomplete ? "unknown" : "inferred")
+      }
       if (!change.diff || change.noChanges || !["recorded", "reconstructed", "full"].includes(change.diffQuality)) continue
       const counts = unifiedCounts(change.diff)
       expect(counts).toBeDefined()

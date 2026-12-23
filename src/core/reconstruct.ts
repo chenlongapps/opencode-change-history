@@ -1,9 +1,11 @@
+import { reportShell } from "./diagnostics"
 import {
   applyEdit, applyPatchOperation, editReplacements, occurrences, reverseEdit, reversePatchOperation,
 } from "./content"
 import {
-  applyPatch, diffLines, fullWritePatch, generateDiff, invertPatch, lineCount, modelOf, parseHunks, unifiedCounts,
+  applyPatch, diffLines, fullWritePatch, generateDiff, invertPatch, lineCount, modelOf, parseHunks, snippet, unifiedCounts,
 } from "./diff"
+import { inferShell, type Evidence, type ShellCandidate } from "./shell"
 import { patchCounts } from "./patch-input"
 import type {
   Change, CountQuality, EditInput, FileRead, HistoryDiagnostics, ReasonCode,
@@ -11,14 +13,19 @@ import type {
 
 export interface ReconstructEvent {
   order: number
-  type: "change" | "read"
+  type: "change" | "read" | "listing"
+  listing?: { sessionID: string; start: number; paths: string[] }
   change?: Change
+  shell?: ShellCandidate
+  copySource?: string
+  copyUnordered?: boolean
   read?: FileRead
   /** A concurrent cross-session access prevents carrying a baseline through this event. */
   isolated?: boolean
 }
 
 export function eventPaths(event: ReconstructEvent): string[] {
+  if (event.listing) return [] // Type evidence only. No shared text baseline.
   if (event.read) return [event.read.path]
   const { path, previousPath } = event.change!
   return previousPath && previousPath !== path ? [path, previousPath] : [path]
@@ -119,8 +126,9 @@ function matches(a: ContentState, b: ContentState): boolean | undefined {
     return final === undefined ? true : final
   }
   if (a.kind === "complete" && b.kind === "partial") {
-    if (b.startLine !== 1) return undefined
-    return sameLines(b.lines, a.lines.slice(0, b.lines.length))
+    if (b.totalLines !== undefined && b.totalLines !== a.lines.length) return false
+    const start = b.startLine - 1
+    return sameLines(b.lines, a.lines.slice(start, start + b.lines.length))
   }
   if (a.kind === "partial" && b.kind === "complete") {
     if (a.startLine !== 1) return undefined
@@ -766,10 +774,83 @@ export interface ReconstructOptions {
   diffBudget?: number
 }
 
+// The next access can establish that a destination was a file, e.g. mv a b
+// followed by an edit of b. Never carry its text back across the shell call.
+function verifiedTargets(events: readonly ReconstructEvent[]) {
+  const verified = new Set<ReconstructEvent>()
+  const pending = new Map<string, ReconstructEvent>()
+  for (const event of events) {
+    if (event.listing) {
+      for (const path of event.listing.paths) {
+        const prior = pending.get(path)
+        const change = prior?.change
+        if (prior && change?.sessionID === event.listing.sessionID &&
+            change.interval?.end !== undefined && change.interval.end < event.listing.start) {
+          verified.add(prior)
+          pending.delete(path)
+        }
+      }
+      continue
+    }
+    for (const path of eventPaths(event)) {
+      const prior = pending.get(path)
+      if (!prior) continue
+      pending.delete(path)
+      if (event.isolated) continue
+      if ((event.read && event.read.reason !== "invalid_read") ||
+          (event.change?.kind === "modified" && event.change.tool === "edit")) verified.add(prior)
+    }
+    if (event.shell && event.shell.operation !== "rm" && !event.isolated) pending.set(event.change!.path, event)
+  }
+  return verified
+}
+
+// Measure the whole baseline before building the bounded preview. A Shell
+// result never enters applyCounts as recorded or reconstructed evidence.
+function measureShell(
+  change: Change, target: Evidence, before: ContentState, source: ContentState, budget?: number,
+) {
+  let counts: Counts | undefined
+  if (change.kind === "deleted") {
+    if (before.kind !== "complete") {
+      change.reason = "delete_without_content"
+      return
+    }
+    counts = countsFromStates(change, before, absent)
+    const preview = snippet(change.path, before.lines.slice(0, 100).map((line) => "-" + line))
+    if (preview) {
+      change.fragments = [preview]
+      change.diffQuality = "partial"
+      change.note = before.lines.length > 100
+        ? "Preview based on previously recorded content (first 100 lines)."
+        : "Preview based on previously recorded content."
+    }
+  } else if (change.kind === "moved" && target !== "file") {
+    // The move itself transfers a path. Only measure a replacement when
+    // there is evidence that a file already occupied the destination.
+    counts = { additions: 0, deletions: 0, quality: "inferred" }
+  } else if (target !== "unknown" && source.kind === "complete") {
+    counts = countsFromStates(change, before, source, budget)
+  }
+  if (!counts || counts.quality === "unknown" || counts.quality === "estimated") {
+    change.reason = counts?.reason ?? "no_baseline"
+    return
+  }
+  change.additions = counts.additions
+  change.deletions = counts.deletions
+  change.countsQuality = "inferred"
+}
+
 export function reconstructEvents(events: readonly ReconstructEvent[], options?: ReconstructOptions): ReconstructOutput {
   const budget = options?.diffBudget
   const ordered = events.toSorted((a, b) => a.order - b.order)
-  const changes: Change[] = ordered.flatMap((event) => event.type === "change" && event.change ? [event.change] : [])
+  const changes: Change[] = []
+  const verified = ordered.some((event) => event.shell) ? verifiedTargets(ordered) : undefined
+  // Existence can be known even when an edit did not establish complete contents.
+  const files = new Set<string>()
+  // Tentative contents may inform another Shell operation only. They never
+  // establish existence, validate a native edit or participate in reverse replay.
+  const tentative = new Map<string, CompleteState>()
   const states = new Map<string, ContentState>()
   const active = new Map<string, ActiveRecord[]>()
   const baselineKinds = new Map<string, string>()
@@ -777,8 +858,43 @@ export function reconstructEvents(events: readonly ReconstructEvent[], options?:
 
   // Forward pass.
   for (const event of ordered) {
+    if (event.listing) continue
+    if (event.shell && event.change) {
+      const change = event.change
+      const evidence = (path?: string): Evidence => {
+        if (!path || event.isolated) return "unknown"
+        if (files.has(path)) return "file"
+        return states.get(path)?.kind === "absent" ? "absent" : "unknown"
+      }
+      const target = evidence(change.path)
+      const decision = inferShell(event.shell, target, evidence(change.previousPath), !!verified?.has(event))
+      const content = (path?: string) => !path || event.isolated ? unknown :
+        tentative.get(path) ?? states.get(path) ?? unknown
+      const source = event.copyUnordered ? unknown : content(event.copySource ?? change.previousPath)
+      if ("reason" in decision) {
+        reportShell(change, "evidence", event.isolated ? "concurrent_file_activity" : decision.reason)
+      } else {
+        const measured = { ...change, kind: decision.kind }
+        baselineKinds.set(change.id, target)
+        if (target === "file" && decision.kind === "moved") measured.note = "Moved over an existing file."
+        if (event.isolated || event.copyUnordered) measured.reason = "concurrent_file_activity"
+        else measureShell(measured, target, content(change.path), source, budget)
+        changes.push(measured)
+      }
+      for (const path of eventPaths(event)) {
+        files.delete(path)
+        states.delete(path)
+        active.delete(path)
+        tentative.delete(path)
+      }
+      if ("kind" in decision && source.kind === "complete") tentative.set(change.path, source)
+      continue
+    }
+    if (event.change) changes.push(event.change)
     if (event.isolated) {
       for (const path of eventPaths(event)) {
+        tentative.delete(path)
+        files.delete(path)
         states.delete(path)
         active.delete(path)
       }
@@ -799,11 +915,13 @@ export function reconstructEvents(events: readonly ReconstructEvent[], options?:
     }
     if (event.type === "read") {
       const read = event.read!
+      tentative.delete(read.path)
       if (read.reason === "invalid_read") continue
       counters.reads++
       const next = stateFromRead(read)
       if (next.kind === "unknown") continue
       const path = read.path
+      files.add(path)
       const current = states.get(path)
       const resolved = next.kind === "complete" && current?.kind === "complete" &&
           sameLines(current.lines, next.lines) && current.finalNewline !== undefined
@@ -822,6 +940,8 @@ export function reconstructEvents(events: readonly ReconstructEvent[], options?:
         if (match === false) {
           counters.conflicts++
           downgradeConflict(active, path)
+          // A conflicting segment cannot leave the older whole file usable.
+          states.set(path, resolved)
         } else if (match === true) {
           active.delete(path)
         }
@@ -835,6 +955,16 @@ export function reconstructEvents(events: readonly ReconstructEvent[], options?:
     const rawBefore = moved ? states.get(change.previousPath!) ?? unknown : states.get(change.path) ?? unknown
     const before = rawBefore.kind === "unknown" && change.kind === "added" ? absent : rawBefore
     const after = applyChange(change, before)
+    const inherited = tentative.get(change.previousPath ?? change.path)
+    for (const path of eventPaths(event)) tentative.delete(path)
+    if (inherited && after.kind === "unknown" && !change.stateUncertain && !change.formatted &&
+        (change.kind === "modified" || change.kind === "moved")) {
+      const next = applyChange(change, inherited)
+      if (next.kind === "complete") tentative.set(change.path, next)
+    }
+    if (moved) files.delete(change.previousPath!)
+    if (change.kind === "deleted" || change.kind === "unknown") files.delete(change.path)
+    else files.add(change.path)
     baselineKinds.set(change.id, before.kind)
     const flags = { baselineCounts: false, baselineDiff: false }
     enrich(change, before, after, active, flags, budget)
@@ -850,7 +980,8 @@ export function reconstructEvents(events: readonly ReconstructEvent[], options?:
   const reverse = new Map<string, ContentState>()
   for (let index = ordered.length - 1; index >= 0; index--) {
     const event = ordered[index]
-    if (event.isolated) {
+    if (event.listing) continue
+    if (event.isolated || event.shell) {
       for (const path of eventPaths(event)) reverse.delete(path)
       continue
     }

@@ -29,7 +29,7 @@ function file(path: string, counts: Partial<FileHistory> = {}): FileHistory {
   return {
     path, changes: [], lastModified: 0, operations: 1, additions: 0, deletions: 0, estimatedAdditions: 0,
     estimatedDeletions: 0, reconstructedAdditions: 0, reconstructedDeletions: 0, reconstructed: 0,
-    unknownAdditions: 0, unknownDeletions: 0, incomplete: 0, partialDiffs: 0, reasons: {}, ...counts,
+    unknownAdditions: 0, unknownDeletions: 0, incomplete: 0, partialDiffs: 0, inferred: 0, inferredAdditions: 0, inferredDeletions: 0, issues: 0, reasons: {}, ...counts,
   }
 }
 
@@ -128,14 +128,14 @@ test("renders the compact tree, aligned count columns and distinct paths for sam
     file("/work-backup/very/long/recognizable/external/write.ts", { additions: 8 }),
   ])
   expect(ui.rows()[0]).toMatch(/^Changes\s+5 files$/)
-  expect(ui.rows()[1]).toMatch(/^\+48\? -19\?\s+5 edits$/)
+  expect(ui.rows()[1]).toMatch(/^\+48 -19\s+5 edits$/)
   expect(ui.line("src/")).toBe("⌄ src/")
   expect(ui.line("core/")).toBe("├─ ⌄ core/")
   expect(ui.line("ui/deep/")).toBe("└─ ⌄ ui/deep/")
   expect(ui.line("│  └─ same.ts")).toMatch(/-17 \?$/)
   expect(ui.line("   └─ same.ts")).toMatch(/\+9\s+\?$/)
   expect(ui.line("README.md")).toMatch(/^README\.md\s+\+31\s+-2 \?$/)
-  expect(ui.line("unknown.ts")).toMatch(/^unknown\.ts\s+\?\s+\? \?$/)
+  expect(ui.line("unknown.ts")).toMatch(/^unknown\.ts\s+\?$/)
   const spans = ui.captureSpans().lines.flatMap((line) => line.spans)
   expect(spans.find((span) => span.text.includes("+31"))?.fg).toEqual(added)
   expect(spans.find((span) => span.text.includes("-17"))?.fg).toEqual(removed)
@@ -225,7 +225,7 @@ test("directory collapse aggregates descendants and survives a refresh that spli
   await using ui = await sidebar(files)
 
   await ui.click("src/ui/")
-  expect(ui.line("src/ui/")).toMatch(/^› src\/ui\/\s+\+102\s+-2\?$/)
+  expect(ui.line("src/ui/")).toMatch(/^› src\/ui\/\s+\+102\s+-2$/)
   expect(ui.line("a.ts")).toBe("")
   expect(ui.line("b.ts")).toBe("")
   await ui.click("Other files")
@@ -237,7 +237,7 @@ test("directory collapse aggregates descendants and survives a refresh that spli
   ui.setState(ready([...files, file("/work/src/core/d.ts", { deletions: 12 })]))
   await ui.flush()
   expect(ui.line("src/")).toBe("⌄ src/")
-  expect(ui.line("ui/")).toMatch(/› ui\/\s+\+102\s+-2\?$/)
+  expect(ui.line("ui/")).toMatch(/› ui\/\s+\+102\s+-2$/)
   expect(ui.line("a.ts")).toBe("")
   expect(ui.line("d.ts")).toContain("-12")
   expect(ui.line("Other files")).toContain("›")
@@ -260,7 +260,7 @@ test("ratio fills the measured width using known lines and the theme's colors", 
       .filter((span) => /^[━─]+$/.test(span.text)).map((span) => [span.width, span.fg])
   }
   expect(segments()).toEqual([[30, added]])
-  expect(ui.line("a.ts")).toEndWith("+12    ?")
+  expect(ui.line("a.ts")).toEndWith("+12 ?")
   ui.resize(20, 24)
   await ui.flush()
   expect(segments()).toEqual([[20, added]])
@@ -272,17 +272,17 @@ test("ratio fills the measured width using known lines and the theme's colors", 
   await ui.flush()
   await ui.settle()
   expect(segments()).toEqual([[20, border]])
-  expect(ui.rows()[1]).toMatch(/^\? \?\s+1 edit$/)
+  expect(ui.rows()[1]).toMatch(/^\s*1 edit$/)
   ui.setState(ready([file("/work/a.ts", { estimatedAdditions: 8, unknownAdditions: 1 })]))
   await ui.flush()
   await ui.settle()
   expect(segments()).toEqual([[20, added]])
-  expect(ui.rows()[1]).toMatch(/^\+~8\?\s+1 edit$/)
+  expect(ui.rows()[1]).toMatch(/^\+~8\s+1 edit$/)
   ui.setState(ready([file("/work/a.ts", { additions: 8, deletions: 2, unknownAdditions: 1, operations: 2 })]))
   await ui.flush()
   await ui.settle()
   expect(segments()).toEqual([[16, added], [4, removed]])
-  expect(ui.rows()[1]).toMatch(/^\+8\? -2\s+2 edits$/)
+  expect(ui.rows()[1]).toMatch(/^\+8 -2\s+2 edits$/)
   expect(ui.line("Other files")).toBe("")
   ui.setState(ready([file("/work/a.ts", { additions: 1_000, deletions: 1 })]))
   await ui.flush()
@@ -460,4 +460,27 @@ test("sidebar clicks and the leader command open history; switching sessions ref
   const switched = await ui.waitForFrame((text) => /target\.txt +A/m.test(text))
   expect(switched).not.toContain("default.txt")
   expect(switched).not.toContain("Change history")
+})
+
+test("inferred lines share the sidebar totals, ratio and aligned columns with no duplicate warnings", async () => {
+  const stats = aggregate([parseMessage("s", assistant("m",
+    completed("w", "write", { path: "a.txt", content: "a\n".repeat(10) }, "Created file successfully: a.txt"),
+    completed("rm", "shell", { command: "rm a.txt" }, "", { exit: 0 })))], "/work")
+  await using ui = await sidebar(stats.files, 36)
+  expect(ui.rows()[1]).toMatch(/^\+10 -10\s+2 edits$/)
+  expect(ui.line("a.txt")).toMatch(/\+10\s+-10 D$/)
+  const spans = ui.captureSpans().lines.flatMap((line) => line.spans)
+  expect(spans.filter((span) => /^━+$/.test(span.text)).map((span) => span.width)).toEqual([18, 18])
+  expect(spans.find((span) => span.text.includes("1 inferred change"))?.fg).toEqual(muted)
+  expect(ui.captureCharFrame()).not.toMatch(/\?|Partial|incomplete|partial Diff/)
+  const mixed = aggregate([parseMessage("s", assistant("more",
+    completed("w", "write", { path: "a.txt", content: "a\n" }, "Created file successfully: a.txt"),
+    completed("rm", "shell", { command: "rm a.txt missing.txt" }, "", { exit: 0 })))], "/work")
+  ui.setState(ready(mixed.files))
+  await ui.flush()
+  await ui.settle()
+  expect(ui.line("missing.txt")).toMatch(/^missing.txt\s+D$/)
+  expect(ui.rows()[1]).toMatch(/^\+1 -1\s+3 edits$/)
+  expect(ui.captureCharFrame()).toContain("2 inferred · 1 uncounted")
+  expect(ui.captureCharFrame()).not.toMatch(/\?|incomplete|partial Diff/)
 })

@@ -9,6 +9,18 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+### 新增
+
+- 从 AI 成功执行的 `rm`、`mv`、`cp`、`git rm` 和 `git mv` 推断文件操作。跳过目标不明确的命令，强制删除须逐个路径核实。详情标注 Shell 推断来源及可用的删除预览。
+- 兼容 OpenCode 2.6.7 的 Shell 无输出占位文本，支持用会话中已有的长格式目录清单核实目标，调试日志提供脱敏的跳过原因。
+
+### 变更
+
+- 显示行数和进度条纳入可推断的删除、复制新建和覆盖行数。纯移动不增加行数，继承的内容和已验证基线分开维护。
+- 未知行数留空，合并 Shell 来源与统计范围提示，仅在详情说明预览截断。
+
 ## [0.2.1] - 2026-12-17
 
 ### 修复
@@ -140,7 +152,8 @@
 - 部分写入没有记录 Diff，创建估算与确认行数分开显示。
 - OpenCode V1 无法加载本插件，本包不提供桌面端或网页端界面。
 
-[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/chenlongapps/opencode-change-history/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.3.0
 [0.2.1]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.2.1
 [0.2.0]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.2.0
 [0.1.6]: https://github.com/chenlongapps/opencode-change-history/releases/tag/v0.1.6

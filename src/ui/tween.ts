@@ -3,7 +3,7 @@ import type { Statistics } from "../core/types"
 /** The numeric sidebar fields that roll when a session changes. */
 export const motionFields = [
   "operations", "additions", "deletions", "estimatedAdditions", "estimatedDeletions",
-  "reconstructedAdditions", "reconstructedDeletions", "unknownAdditions", "unknownDeletions",
+  "inferredAdditions", "inferredDeletions", "reconstructedAdditions", "reconstructedDeletions", "unknownAdditions", "unknownDeletions",
 ] as const
 
 export type MotionField = (typeof motionFields)[number]

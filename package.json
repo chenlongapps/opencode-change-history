@@ -1,6 +1,6 @@
 {
   "name": "opencode-change-history",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Browse recorded file changes and diffs for the current OpenCode terminal session.",
   "type": "module",
   "author": "Chenlong (https://github.com/chenlongapps)",
@@ -35,6 +35,7 @@
     "src/core/read.ts",
     "src/core/reconstruct.ts",
     "src/core/session-tree.ts",
+    "src/core/shell.ts",
     "src/core/types.ts",
     "src/ui/changes-sidebar.tsx",
     "src/ui/changes.tsx",

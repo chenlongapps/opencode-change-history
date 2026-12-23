@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import type { OpenCodeEvent, SessionCreated, SessionInfo, SessionMessageInfo, SessionToolSuccess } from "@opencode/client"
 import { openSessionHistory, type HistoryClient, type HistoryState } from "../src/session-history"
+import { recordedShell, workdir } from "./fixtures/shell-267"
 import { assistant, completed, edit, time, user } from "./fixtures/messages"
 
 type Ready = Extract<HistoryState, { status: "ready" }>
@@ -775,6 +776,70 @@ test("tracks inherited and local cwd independently across a child location move"
     expect((await states.ready()).history.files.map((file) => file.path)).toEqual([
       "/moved/moved.txt", "/work/child/child.txt", "/work/nested/initial.txt", "/work/nested/parent.txt",
     ])
+  } finally {
+    opened.dispose()
+  }
+})
+
+test("child shell updates match refresh and follow parent undo and redo", async () => {
+  const child = "ses_shell"
+  const messages: SessionMessageInfo[] = [
+    assistant("msg_file", completed("write", "write", { path: "a", content: "hello" }, "Created file successfully: a")),
+    assistant("msg_live"),
+  ]
+  const task = completed("spawn", "subagent", { agent: "general" }, "Started", { sessionID: child })
+  const { client } = treeModel({
+    [ses]: record(ses, [user("msg_user"), assistant("msg_launch", task)]),
+    [child]: record(child, messages, ses),
+  })
+  const feed = events()
+  const states = publications()
+  const opened = openSessionHistory(ses, client, feed.listen, states.publish)
+  try {
+    expect((await states.ready()).history.operations).toBe(1)
+    messages[1] = assistant("msg_live", completed("remove", "shell", { command: "rm -f a" }, "", { status: "completed", exit: 0 }))
+    feed.emit(success("msg_live", "remove", child))
+    const live = await states.ready((state) => state.history.operations === 2)
+    expect(live.history.files[0].changes[1]).toMatchObject({
+      turn: 1, source: "inferred", kind: "deleted", path: `/${child}/a`,
+    })
+    opened.refresh()
+    const refreshed = await states.ready((state) => state !== live && state.history.operations === 2)
+    expect(refreshed.history).toEqual(live.history)
+    feed.emit(undo(ses, "msg_launch"))
+    expect((await states.ready((state) => state.history.staged)).history.operations).toBe(0)
+    feed.emit(undo(ses))
+    expect((await states.ready((state) => !state.history.staged)).history).toEqual(live.history)
+  } finally {
+    opened.dispose()
+  }
+})
+
+test("2.6.7 listing confirms a pending git move incrementally, on refresh and after redo", async () => {
+  const transcript: SessionMessageInfo[] = [
+    assistant("msg_write", completed("source", "write", { path: "git-rename.txt", content: "old" },
+      "Created file successfully: git-rename.txt")),
+    assistant("msg_move", recordedShell.gitMove),
+  ]
+  const { client } = model(transcript, { ...sessionInfo(ses), location: { directory: workdir } })
+  const feed = events()
+  const states = publications()
+  const opened = openSessionHistory(ses, client, feed.listen, states.publish)
+  try {
+    expect((await states.ready()).history.operations).toBe(1)
+    transcript.push(assistant("msg_ls", recordedShell.listing))
+    feed.emit(success("msg_ls", recordedShell.listing.id))
+    const live = await states.ready((state) => state.history.operations === 2)
+    expect(live.history.files.flatMap((file) => file.changes).find((c) => c.kind === "moved")).toMatchObject({
+      path: workdir + "/git-renamed.txt", previousPath: workdir + "/git-rename.txt",
+      messageID: "msg_move", source: "inferred", countsQuality: "inferred", additions: 0, deletions: 0,
+    })
+    opened.refresh()
+    expect((await states.ready((state) => state !== live)).history).toEqual(live.history)
+    feed.emit(undo(ses, "msg_ls"))
+    expect((await states.ready((state) => state.history.staged)).history.operations).toBe(1)
+    feed.emit(undo(ses))
+    expect((await states.ready((state) => !state.history.staged)).history).toEqual(live.history)
   } finally {
     opened.dispose()
   }

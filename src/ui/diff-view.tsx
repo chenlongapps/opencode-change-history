@@ -119,6 +119,19 @@ export function DiffView(props: PaneProps & {
           : "Full file write · complete written content, not a comparison with the previous file.")}
       </Show>
       <Switch>
+        <Match when={props.change.source === "inferred"}>
+          <Show when={props.change.incomplete}>
+            {notice(() => props.change.reason === "diff_budget_exceeded" ? "Comparison exceeded the Diff budget."
+              : props.change.kind === "write" ? "Previous destination state unavailable."
+              : "File content unavailable.")}
+          </Show>
+          <Show when={!props.change.incomplete && !props.change.fragments?.length && !props.change.previousPath}>
+            {notice(() => props.change.kind === "deleted" ? "Empty file."
+              : props.change.kind === "added" ? "Line count based on recorded source content."
+              : "Line counts based on previously recorded source and destination content.")}
+          </Show>
+          <For each={props.change.fragments}>{(fragment) => <Patch text={fragment} partial />}</For>
+        </Match>
         <Match when={props.change.noChanges}>
           {notice(() => props.change.diffQuality === "full" ? "Empty file write" : "No Changes")}
         </Match>

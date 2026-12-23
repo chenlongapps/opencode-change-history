@@ -77,7 +77,7 @@ The last column of each file row in **Changes** and in both **Change history** f
 | `D` | Deleted |
 | `R` | Renamed / Moved |
 | `W` | Write, when the record doesn't establish whether it created or overwrote the file |
-| `?` | Unknown operation type (separate from `?` in the line counts) |
+| `?` | Unknown operation type (operation column only) |
 
 ### Update
 
@@ -120,13 +120,38 @@ Set `OPENCODE_CHANGE_HISTORY_DEBUG=1` to log reconstruction summaries and incomp
 - **`+` is written lines**, not the net addition from the first version to the last. A `write` counts its complete submitted content; an `edit` or `patch` counts its added lines. Repeating the same full write counts its content again, because it is another write operation.
 - **`-` is removed lines**, contributed by `edit`, `patch`, and deletion operations. A full `write` contributes `-0` because this view does not claim to know the old file's delta.
 - Totals measure work recorded over time. Adding 10 lines and later removing those same lines counts as **+10 / −10**.
-- Successful `edit`, `patch`, `write`, migrated `apply_patch`, and tools such as Code Mode `execute` with explicit file-change metadata can contribute. Failed or unfinished calls and shell commands without structured file-change results do not count.
+- Successful `edit`, `patch`, `write`, migrated `apply_patch`, and tools such as Code Mode `execute` with explicit file-change metadata can contribute. Failed or unfinished calls do not count. [Inferred Shell operations](#shell-file-operations) also contribute line counts when enough session evidence exists.
 - Exact counts come from complete structured tool input, recorded native data, or a verified before/after state where that state is the metric. **Reconstructed** counts for edits/patches are exact and are not shown with `~`.
-- `~` marks a genuinely approximate value, such as truncated write content or a coarse Diff produced after the resource budget was exhausted. An approximate value never hides an unknown record: a total can show `+~12?`.
-- `?` means at least one record's counts are unknown, for example missing write content or a deletion whose old line count is unavailable. Unknown counts are shown even when other records have exact or estimated values.
+- `~` marks a genuinely approximate value, such as truncated write content or a coarse Diff produced after the resource budget was exhausted.
+- Unknown counts stay blank. A missing count never adds zero to a record or hides a known value. The file list, totals and change bar combine exact (including reconstructed), inferred and estimated lines. Only estimates carry `~`. The summary identifies inferred operations and flags gaps once, for example **11 inferred · 1 uncounted**.
 - **No Changes** means an operation was confirmed to write no text; an empty `write` is shown as **Empty file write**. A same-content overwrite is still a full write under operation-volume semantics.
-- **Partial** marks records lacking a complete Diff; those records can still have exact line counts. Previews synthesized from tool input are labeled and cannot confirm changes.
+- A partial preview can accompany complete counts. Preview limits appear in the detail view. Missing native data and baseline conflicts still appear in the summary.
 - Staged undo hides the affected history until redo. Committed undo removes the history whose messages OpenCode deleted. Forks show the history OpenCode copied.
+
+## Shell file operations
+
+**Changes** and **Change history** can include AI calls to V2 `shell` and migrated `bash`. The detail view labels them **Shell · Inferred** and omits the command. Counts from these operations are kept separate from exact counts.
+
+- **Delete** counts all lines of a complete, valid earlier file. A 10-line write followed by deletion displays `+10 -10 D`. The preview shows at most 100 lines, independently of the count.
+- **Move** adds no lines for the path transfer. When the target was a known file, the plugin compares both complete files to measure the overwrite.
+- **Copy** counts the source lines for a confirmed new destination. Overwriting a known file uses a comparison of both complete files. If prior destination existence is unknown, the copy appears as `W` with blank counts. Missing content or an inconclusive comparison also leaves counts blank.
+
+Inherited content from a copy or move can inform later Shell counts, including after a replayable edit. It cannot establish a verified baseline or supply exact counts for a native edit. The copy source keeps its existing baseline.
+
+| Command | Accepted options | Evidence required |
+| --- | --- | --- |
+| `rm` | `-f`, `-v` | One or more literal files. With `-f`, each path needs prior file evidence or matching verbose removal output. |
+| `git rm` | `-f`, `-q` | Prior file evidence or matching removal output for each path. |
+| `mv`, `git mv` | `-f`, `-v`, also `-T` for plain `mv` | One source and one unambiguous target, with evidence of a file at either end. Moves appear under the destination (`R`). |
+| `cp` | `-f`, `-p`, `-v`, `-T` | One source and one unambiguous target. Prior evidence distinguishes creation (`A`) from overwrite (`M`). Unknown prior existence shows `W`. |
+
+Options precede operands. Short flags can be combined. Supported equivalents include `--force`, `--verbose`, `--quiet` and `--no-target-directory` where applicable. Use `--` before leading dashes. Single and double quotes and literal escapes are supported. Relative POSIX paths use the call's `workdir` or the session working directory at that step.
+
+A successful `mv old.ts new.ts` or `cp a.ts b.ts` alone leaves open whether the target is a directory. The plugin looks for prior file or absence evidence, a subsequent file read or edit as the next access, `-T`, or matching verbose output. A later recorded `ls -la` or `ls -al` in the same session can confirm a regular file at the exact destination. Only recognized long listings are used, and missing entries never prove deletion. A filename extension alone proves nothing. Verbose output matching covers common English formats.
+
+OpenCode 2.6.7 can report `(no output, exit code 0)` for silent success. The plugin still requires a numeric zero in `metadata.exit`. With `OPENCODE_CHANGE_HISTORY_DEBUG=1`, `shell_skipped` reports call IDs, the processing stage and a reason such as `unexpected_output`, `ambiguous_target` or `missing_file_evidence`. It omits arguments, paths and tool output.
+
+The [V2 tool](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/tool/plugin/shell.ts) must finish with [recorded exit status](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/shell/result.ts) zero. Native changes take precedence for the entire call. Background, interrupted, truncated and interactive results, recursive operations, dry runs, `git rm --cached`, expansion, pipelines, redirects and compound commands are skipped. User shell messages and non-POSIX syntax are outside this scope. No command is executed or replayed. Unrecorded changes can make prior evidence stale.
 
 ## Subagent history
 
@@ -137,9 +162,9 @@ Set `OPENCODE_CHANGE_HISTORY_DEBUG=1` to log reconstruction summaries and incomp
 ## Known limitations
 
 - OpenCode does not record a native Diff for `write`. The operation volume is still exact for complete submitted content, but a comparison with the old file is unavailable unless an earlier complete `Read` or `write` established the old state.
-- Truncated or missing write content cannot provide an exact full volume. It is shown with `~` (estimated from the recorded fragment) or `?` when no content exists.
+- Truncated or missing write content cannot provide an exact full volume. It is shown with `~` (estimated from the recorded fragment) or left blank when no content exists.
 - Formatting is not recorded as a separate tool result. Write volume reflects the submitted content, not necessarily the formatted file on disk. A later complete `Read` can prove the formatted result, but it does not rewrite the operation volume.
-- Edits made outside the session's recorded tools are invisible. Shell changes without metadata, and file changes a tool made before failing, cannot be reconstructed. A later `Read` that contradicts the replayed chain is reported as `baseline_conflict`.
+- Edits made outside the session's recorded tools are invisible. Unsupported Shell commands and changes made before a tool failed can leave gaps in the history. A later `Read` that contradicts the replayed chain is reported as `baseline_conflict`.
 - Very large rewrites are usually exact through the disjoint fast path. If the Diff work budget is exhausted for a partially overlapping rewrite, counts are marked `~` with reason `diff_budget_exceeded`; they are never presented as exact.
 - Reads with a requested limit that is fully consumed are treated as partial because the file may continue. They are not used as complete baselines.
 - Code Mode limits how many changes it records and how large patches can be. Subagent discovery has no fixed nesting depth; a view is bounded to 512 sessions, 100,000 cached messages, and 512 pages per scan. Deleted children are removed. Inaccessible sessions and any scan limits are reported in diagnostics.
@@ -165,7 +190,7 @@ archive=$(npm pack)
 node scripts/check-package.mjs "$archive"
 ```
 
-To verify the public API integration on real records, point the test at a settled parent session on the running v2.4.2 service. This test reads session records and listens for native events without modifying them:
+To verify the public API integration on real records, point the test at a settled parent session on a running v2.4.2 or v2.6.7 service. This test reads session records and listens for native events without modifying them:
 
 ```sh
 OPENCODE_HISTORY_INTEGRATION_SESSION=ses_... OPENCODE_HISTORY_INTEGRATION_MIN_CHILDREN=10 \

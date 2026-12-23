@@ -226,15 +226,15 @@ test("shows full writes as exact written volume without approximate markers", as
   expect(status).not.toContain("Counts unknown")
 })
 
-test("preserves unknown counts and marks any abbreviated value as approximate", async () => {
+test("omits unknown counts and marks any abbreviated value as approximate", async () => {
   await using ui = await history([
     change(1, { additions: 0, deletions: undefined, diffQuality: "partial", incomplete: true }),
     change(2, { additions: 12_345_678, deletions: 98_765_432 }),
     change(3, { additions: undefined, deletions: undefined, diffQuality: "missing", incomplete: true }),
   ], 42)
-  expect(ui.rows()[1]).toContain("+0 ?")
+  expect(ui.rows()[1]).toContain("+0")
   expect(ui.rows()[1]).toContain("+~12M -~99M")
-  expect(ui.rows()[1]).toContain("? ?")
+  expect(ui.rows()[1]).not.toContain("?")
   expect(ui.rows()[4]).toContain("Counts unknown")
   const x = ui.rows()[2].indexOf("─")
   await ui.mockMouse.click(x, 0)
@@ -247,5 +247,16 @@ test("preserves unknown counts and marks any abbreviated value as approximate", 
   expect(ui.rows()[5]).toStartWith("Diff starts here")
   await ui.press("home")
   await ui.resize(12)
-  expect(ui.rows()[2]).toStartWith("Partial ?")
+  expect(ui.rows()[2]).toStartWith("Partial")
+})
+
+test("shows inferred copies with the existing operation marker and unknown counts", async () => {
+  await using ui = await history([change(1, {
+    tool: "shell", source: "inferred", diff: undefined, diffQuality: "missing",
+    additions: undefined, deletions: undefined, countsQuality: "unknown", incomplete: true,
+  })], 90)
+  const frame = ui.rows().join("\n")
+  expect(frame).toContain("Copy · Shell · Inferred")
+  expect(ui.rows()[0]).toContain("M")
+  expect(ui.rows()[1]).not.toMatch(/[?+-]/)
 })

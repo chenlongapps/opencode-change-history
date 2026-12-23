@@ -1,3 +1,4 @@
+import { reportShell } from "./diagnostics"
 import type { ParsedEvent, ParsedMessage } from "./parser"
 import { filePath } from "./paths"
 import { eventPaths, reconstructEvents, type ReconstructEvent, type ReconstructOptions } from "./reconstruct"
@@ -5,6 +6,7 @@ import type { FileHistory, History, RecordedChange, Statistics } from "./types"
 
 function emptyStatistics(): Statistics {
   return {
+    inferred: 0, inferredAdditions: 0, inferredDeletions: 0, issues: 0,
     operations: 0, additions: 0, deletions: 0, estimatedAdditions: 0, estimatedDeletions: 0,
     reconstructedAdditions: 0, reconstructedDeletions: 0, reconstructed: 0,
     unknownAdditions: 0, unknownDeletions: 0, incomplete: 0, partialDiffs: 0, reasons: {},
@@ -15,6 +17,10 @@ export function sumStatistics(entries: Iterable<Statistics>): Statistics {
   const total = emptyStatistics()
   for (const entry of entries) {
     total.operations += entry.operations
+    total.inferred += entry.inferred
+    total.inferredAdditions += entry.inferredAdditions
+    total.inferredDeletions += entry.inferredDeletions
+    total.issues += entry.issues
     total.additions += entry.additions
     total.deletions += entry.deletions
     total.estimatedAdditions += entry.estimatedAdditions
@@ -35,29 +41,54 @@ export function sumStatistics(entries: Iterable<Statistics>): Statistics {
 
 function count(stats: Statistics, change: RecordedChange) {
   stats.operations++
-  const exact = (value: number | undefined, estimated: number | undefined) => {
-    if (value !== undefined) return { exact: value, estimated: 0, unknown: false }
-    if (estimated !== undefined) return { exact: 0, estimated, unknown: false }
-    return { exact: 0, estimated: 0, unknown: true }
+  const inferred = change.source === "inferred"
+  const add = change.additions
+  const del = change.deletions
+  if (inferred) {
+    stats.inferred++
+    if (add !== undefined) stats.inferredAdditions += add
+    if (del !== undefined) stats.inferredDeletions += del
+  } else if (change.countsQuality === "reconstructed") {
+    if (add !== undefined) stats.reconstructedAdditions += add
+    if (del !== undefined) stats.reconstructedDeletions += del
+  } else {
+    if (add !== undefined) stats.additions += add
+    if (del !== undefined) stats.deletions += del
   }
-  const added = exact(change.additions, change.estimatedAdditions)
-  const removed = exact(change.deletions, change.estimatedDeletions)
-  if (added.exact) {
-    if (change.countsQuality === "reconstructed") stats.reconstructedAdditions += added.exact
-    else stats.additions += added.exact
+  if (add === undefined) {
+    if (change.estimatedAdditions === undefined) stats.unknownAdditions++
+    else stats.estimatedAdditions += change.estimatedAdditions
   }
-  if (removed.exact) {
-    if (change.countsQuality === "reconstructed") stats.reconstructedDeletions += removed.exact
-    else stats.deletions += removed.exact
+  if (del === undefined) {
+    if (change.estimatedDeletions === undefined) stats.unknownDeletions++
+    else stats.estimatedDeletions += change.estimatedDeletions
   }
-  stats.estimatedAdditions += added.estimated
-  stats.estimatedDeletions += removed.estimated
-  if (added.unknown) stats.unknownAdditions++
-  if (removed.unknown) stats.unknownDeletions++
-  if (change.countsQuality === "unknown" || added.unknown || removed.unknown) stats.incomplete++
+  if (change.incomplete) stats.incomplete++
+  if ((!inferred && (change.incomplete || change.diffQuality === "missing")) ||
+      change.reason === "baseline_conflict" || change.reason === "native_diff_invalid" ||
+      change.reason === "concurrent_file_activity" || change.reason === "diff_budget_exceeded") stats.issues++
   if (change.countsQuality === "reconstructed") stats.reconstructed++
   if (change.diffQuality === "partial" || change.diffQuality === "missing") stats.partialDiffs++
   if (change.reason) stats.reasons[change.reason] = (stats.reasons[change.reason] ?? 0) + 1
+}
+
+export function changeStatistics(change: RecordedChange) {
+  const stats = emptyStatistics()
+  count(stats, change)
+  // A timeline card can include a separate estimated contribution.
+  stats.estimatedAdditions = change.estimatedAdditions ?? 0
+  stats.estimatedDeletions = change.estimatedDeletions ?? 0
+  return stats
+}
+
+type Volumes = Pick<Statistics, "additions" | "deletions" | "reconstructedAdditions" | "reconstructedDeletions" |
+  "estimatedAdditions" | "estimatedDeletions" | "inferredAdditions" | "inferredDeletions">
+
+export function displayedLines(stats: Volumes) {
+  return {
+    added: stats.additions + stats.reconstructedAdditions + stats.estimatedAdditions + stats.inferredAdditions,
+    removed: stats.deletions + stats.reconstructedDeletions + stats.estimatedDeletions + stats.inferredDeletions,
+  }
 }
 
 export function messageFrames(messages: readonly ParsedMessage[], directory: string, initialCwd?: string) {
@@ -93,22 +124,24 @@ function mergeEvents(events: SessionEvent[]) {
   events.sort((a, b) => a.mergeTime - b.mergeTime || a.sessionID.localeCompare(b.sessionID) || a.order - b.order)
   const byPath = new Map<string, SessionEvent[]>()
   for (const event of events) {
-    for (const path of eventPaths(event)) {
+    const paths = eventPaths(event)
+    if (event.copySource) paths.push(event.copySource)
+    for (const path of paths) {
       const entries = byPath.get(path) ?? []
       entries.push(event)
       byPath.set(path, entries)
     }
   }
-  for (const entries of byPath.values()) {
+  for (const [path, entries] of byPath) {
     if (entries.every((entry) => entry.sessionID === entries[0].sessionID)) continue
-    markUnordered(entries, false)
-    markUnordered(entries.toReversed(), true)
+    markUnordered(entries, false, path)
+    markUnordered(entries.toReversed(), true, path)
   }
   return events.map((event, order) => { event.order = order; return event })
 }
 
 /** Find overlapping/inverted cross-session access in both directions, including non-adjacent events. */
-function markUnordered(events: SessionEvent[], reverse: boolean) {
+function markUnordered(events: SessionEvent[], reverse: boolean, path: string) {
   type Bound = { sessionID: string; time: number }
   const extrema = (bounds: Bound[], sessionID: string, time: number) => {
     const index = bounds.findIndex((entry) => entry.sessionID === sessionID)
@@ -122,6 +155,13 @@ function markUnordered(events: SessionEvent[], reverse: boolean) {
   const accesses: Bound[] = []
   for (const event of events) {
     const limit = reverse ? -event.end : event.start
+    // A copy needs its source for inference only. Never invalidate the
+    // native source history because a concurrent copy could not use it.
+    if (path === event.copySource) {
+      const writer = writes.find((entry) => entry.sessionID !== event.sessionID)
+      if (writer && writer.time >= limit) event.copyUnordered = true
+      continue
+    }
     const bound = (event.read ? writes : accesses).find((entry) => entry.sessionID !== event.sessionID)
     if (bound && bound.time >= limit) event.isolated = true
     const time = reverse ? -event.start : event.end
@@ -149,7 +189,7 @@ export function aggregateStreams(streams: readonly HistoryStream[], staged: bool
         ...message.reads.map((read) => ({ type: "read" as const, read })),
       ]
       for (const event of pending as readonly ParsedEvent[]) {
-        const record = event.type === "read" ? event.read : event.change
+        const record = event.type === "listing" ? event.listing : event.type === "read" ? event.read : event.change
         const start = record.interval?.start ?? -Infinity
         const end = Math.max(start, record.interval?.end ?? Infinity)
         const child = context?.(start === -Infinity ? record.time : start)
@@ -157,17 +197,40 @@ export function aggregateStreams(streams: readonly HistoryStream[], staged: bool
         seen.add(record.id)
         mergeTime = Math.max(mergeTime, record.time)
         const order = events.length
-        const path = filePath(record.path, directory)
         const timing = { order, mergeTime, start, end, sessionID: record.sessionID }
+        if (event.type === "listing") {
+          const { files, workdir } = event.listing
+          const cwd = workdir ? filePath(workdir, directory) : directory
+          events.push({ ...timing, type: "listing", listing: {
+            sessionID: record.sessionID, start, paths: files.map((name) => filePath(name, cwd)),
+          } })
+          continue
+        }
+        const shell = event.type === "change" ? event.shell : undefined
+        const cwd = shell?.workdir ? filePath(shell.workdir, directory) : directory
+        const path = filePath(event.type === "read" ? event.read.path : event.change.path, cwd)
         if (event.type === "read") {
           events.push({ ...timing, type: "read", read: { ...event.read, path } })
         } else {
           turns.set(record.id, child ? child.turn : turn)
           const { previousPath } = event.change
+          const from = previousPath === undefined ? undefined : filePath(previousPath, cwd)
+          if (shell && (!path.startsWith("/") || path.startsWith("//"))) {
+            reportShell(event.change, "path", "unresolved_target")
+            continue
+          }
+          const source = shell?.from ? filePath(shell.from, cwd) : undefined
+          if (source !== undefined) {
+            if (source === path || !source.startsWith("/")) {
+              reportShell(event.change, "path", source === path ? "same_path" : "unresolved_source")
+              continue
+            }
+          }
           events.push({
             ...timing,
             type: "change",
-            change: { ...event.change, path, previousPath: previousPath === undefined ? undefined : filePath(previousPath, directory) },
+            shell, copySource: shell?.operation === "cp" ? source : undefined,
+            change: { ...event.change, path, previousPath: from },
           })
         }
       }
@@ -193,7 +256,8 @@ export function aggregateStreams(streams: readonly HistoryStream[], staged: bool
       kind: change.kind === "moved" && previousPath === change.path ? "modified" : change.kind,
       turn: turns.get(change.id),
       incomplete: change.countsQuality === "unknown" ||
-        (change.countsQuality === undefined && (change.additions === undefined || change.deletions === undefined)),
+        (change.additions === undefined && change.estimatedAdditions === undefined) ||
+        (change.deletions === undefined && change.estimatedDeletions === undefined),
     }
     let file = files.get(record.path)
     if (file === undefined) {

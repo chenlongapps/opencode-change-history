@@ -1,3 +1,4 @@
+import { displayedLines } from "../core/history"
 import { relativeLabel } from "../core/paths"
 import type { FileHistory } from "../core/types"
 
@@ -12,9 +13,11 @@ export function sortFiles(files: readonly FileHistory[], mode: SortMode, directo
     // A partial count is a lower bound; files with no known counts have no comparable volume.
     const unknown = (file: FileHistory) =>
       Number(file.unknownAdditions === file.operations && file.unknownDeletions === file.operations)
-    return files.toSorted((a, b) => unknown(a) - unknown(b) ||
-      (b.additions + b.deletions + b.reconstructedAdditions + b.reconstructedDeletions) -
-      (a.additions + a.deletions + a.reconstructedAdditions + a.reconstructedDeletions) || pathOrder(a, b))
+    const volume = (file: FileHistory) => {
+      const { added, removed } = displayedLines(file)
+      return added + removed
+    }
+    return files.toSorted((a, b) => unknown(a) - unknown(b) || volume(b) - volume(a) || pathOrder(a, b))
   }
   return files.toSorted(pathOrder)
 }

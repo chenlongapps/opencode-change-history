@@ -1,3 +1,4 @@
+import { changeStatistics } from "../core/history"
 import { createMemo, createSignal, For, Show } from "solid-js"
 import type { RecordedChange } from "../core/types"
 import {
@@ -16,7 +17,9 @@ function recordMetadata(change: RecordedChange) {
   const minutes = `${change.timeSource === "start" ? "~" : ""}${shortClock.format(change.time)}`
   const turn = `T${change.turn ?? "?"}`
   const started = change.timeSource === "start"
-  const kind = change.kind === "added" || change.kind === "deleted" || change.kind === "moved"
+  const inferred = change.source === "inferred"
+  const kind = inferred && change.kind !== "deleted" && change.kind !== "moved" ? "Copy"
+    : change.kind === "added" || change.kind === "deleted" || change.kind === "moved"
     ? changeKinds[change.kind].name : ""
   const unknown = Number(change.additions === undefined && change.estimatedAdditions === undefined) +
     Number(change.deletions === undefined && change.estimatedDeletions === undefined)
@@ -38,26 +41,11 @@ function recordMetadata(change: RecordedChange) {
       `${started ? "Started " : ""}${time} · Turn ${change.turn ?? "?"}`,
       `${started ? "~" : ""}${time} ${turn}`, `${minutes} ${turn}`, minutes, turn,
     ],
-    status: [kind, diff, counts].filter(Boolean).join(" · "),
-    shortStatus: [change.incomplete ? "Partial"
+    status: inferred ? `${kind} · Shell · Inferred` : [kind, diff, counts].filter(Boolean).join(" · "),
+    shortStatus: inferred ? "Shell · Inferred" : [change.incomplete ? "Partial"
       : change.diffQuality === "full" ? (change.noChanges ? "Empty write" : change.kind === "added" ? "New file" : "Full write")
         : kind || diff,
       unknown ? (estimated ? "Estimated" : "Unknown") : ""].filter(Boolean).join(" · "),
-  }
-}
-
-function editStats(change: RecordedChange) {
-  const reconstructed = change.countsQuality === "reconstructed"
-  return {
-    operations: 1,
-    additions: reconstructed ? 0 : change.additions ?? 0,
-    deletions: reconstructed ? 0 : change.deletions ?? 0,
-    estimatedAdditions: change.estimatedAdditions ?? 0,
-    estimatedDeletions: change.estimatedDeletions ?? 0,
-    reconstructedAdditions: reconstructed ? change.additions ?? 0 : 0,
-    reconstructedDeletions: reconstructed ? change.deletions ?? 0 : 0,
-    unknownAdditions: Number(change.additions === undefined && change.estimatedAdditions === undefined),
-    unknownDeletions: Number(change.deletions === undefined && change.estimatedDeletions === undefined),
   }
 }
 
@@ -137,7 +125,7 @@ export function HistoryNav(props: PaneProps & {
   }
   const metadata = createMemo(() => props.changes.map(recordMetadata))
   const record = () => metadata()[props.selected]
-  const warning = () => props.changes[props.selected].incomplete ? theme().text.feedback.warning.base : theme().text.muted
+  const warning = () => props.changes[props.selected].incomplete && props.changes[props.selected].source !== "inferred" ? theme().text.feedback.warning.base : theme().text.muted
   const statusRow = createMemo(() => {
     const fractionWidth = String(count()).length * 2 + 3
     return metadata().some(({ stamps, status }) =>
@@ -158,7 +146,7 @@ export function HistoryNav(props: PaneProps & {
   const statusLabel = () => {
     const { status, shortStatus } = record()
     if (status.length <= props.width) return status
-    return shortStatus.length <= props.width ? shortStatus : shortStatus.replace(" · Unknown", " ?")
+    return shortStatus.length <= props.width ? shortStatus : shortStatus.split(" · ")[0]
   }
   const compactLabel = () => `#${props.selected + 1}`
   const compactGap = () => available() >= 3 ? tabGap : 0
@@ -181,8 +169,8 @@ export function HistoryNav(props: PaneProps & {
                 <ChangeMark theme={theme()} kind={props.changes[props.selected].kind} />
               </Show>
               <Show when={compactCountsWidth() >= 5}>
-                <Counts context={props.context} stats={editStats(props.changes[props.selected])} selectable={false}
-                  format={{ showUnknown: true, width: compactCountsWidth() }} />
+                <Counts context={props.context} stats={changeStatistics(props.changes[props.selected])} selectable={false}
+                  format={{ hideZero: props.changes[props.selected].source === "inferred", width: compactCountsWidth() }} />
               </Show>
             </>
           }>
@@ -204,8 +192,8 @@ export function HistoryNav(props: PaneProps & {
                         fg={active() ? colors().accent : theme().text.muted}>{`#${index + 1}`}</text>
                       <ChangeMark theme={theme()} kind={props.changes[index].kind} />
                     </box>
-                    <Counts context={props.context} stats={editStats(props.changes[index])} selectable={false}
-                      format={{ showUnknown: true, width: tabWidth() }} />
+                    <Counts context={props.context} stats={changeStatistics(props.changes[index])} selectable={false}
+                      format={{ hideZero: props.changes[index].source === "inferred", width: tabWidth() }} />
                     <text height={1} wrapMode="none" selectable={false} fg={active() ? colors().accent : colors().line}>
                       {(active() ? "━" : "─").repeat(tabWidth())}
                     </text>

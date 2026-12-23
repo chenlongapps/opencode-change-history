@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { RGBA } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender, useRenderer } from "@opentui/solid"
 import { createSignal, Show } from "solid-js"
 import { aggregate, sumStatistics } from "../src/core/history"
 import { parseMessage } from "../src/core/parser"
@@ -9,7 +9,7 @@ import type { HistoryState } from "../src/session-history"
 import { ChangesDialog } from "../src/ui/changes"
 import { createExplorer, Explorer } from "../src/ui/explorer"
 import type { Context } from "../src/ui/presentation"
-import { assistant, completed, edit } from "./fixtures/messages"
+import { assistant, completed, edit, user } from "./fixtures/messages"
 
 const base = RGBA.fromHex("#eeeeee")
 const muted = RGBA.fromHex("#aaaaaa")
@@ -33,7 +33,7 @@ function file(path: string, counts: Partial<FileHistory> = {}): FileHistory {
   return {
     path, changes: [], lastModified: 0, operations: 1, additions: 0, deletions: 0, estimatedAdditions: 0,
     estimatedDeletions: 0, reconstructedAdditions: 0, reconstructedDeletions: 0, reconstructed: 0,
-    unknownAdditions: 0, unknownDeletions: 0, incomplete: 0, partialDiffs: 0, reasons: {}, ...counts,
+    unknownAdditions: 0, unknownDeletions: 0, incomplete: 0, partialDiffs: 0, inferred: 0, inferredAdditions: 0, inferredDeletions: 0, issues: 0, reasons: {}, ...counts,
   }
 }
 
@@ -76,7 +76,7 @@ test("file rows reserve both count columns, hide known zeroes and ellipsize the 
   expect(testNav).toMatch(/\+160\s+-7 \?$/)
   expect(line("timeline.tsx")).toMatch(/\s-224 \?$/)
   expect(line("timeline.tsx")).not.toContain("+0")
-  expect(line("unknown.ts")).toMatch(/\?\s+\? \?$/)
+  expect(line("unknown.ts")).toMatch(/unknown\.ts\s+\?$/)
   expect(line("unknown.ts")).not.toContain("+0")
 
   const counted = [line("changes-"), testNav, line("timeline.tsx"), line("unknown.ts")]
@@ -238,4 +238,37 @@ test("the divider drags in both directions, keeps counts visible and restores th
   const resized = ui.captureCharFrame()
   expect(divider(resized)).toBeLessThanOrEqual(74 - 28)
   expect(resized.split("\n").every((line) => Bun.stringWidth(line) <= 74)).toBe(true)
+})
+
+test("dialog totals, file header, cards and Shell detail agree without redundant warnings", async () => {
+  const deletion = completed("rm", "shell", { command: "rm a.txt" }, "", { exit: 0 })
+  const create = completed("w", "write", { path: "a.txt", content: "line\n".repeat(10) }, "Created file successfully: a.txt")
+  const view = (known: boolean) => ready(aggregate([
+    parseMessage("s", user("user")), parseMessage("s", assistant("m", ...known ? [create, deletion] : [deletion])),
+  ], "/work").files)
+  const [state, setState] = createSignal(view(true))
+  const tokens = new Proxy({}, { get: () => base })
+  const colors = {
+    ...theme, hue: { accent: { 200: base } }, categorical: [{ 200: base }], syntax: tokens, markdown: tokens,
+    diff: { ...theme.diff, text: tokens, background: tokens, lineNumber: { text: base, background: tokens } },
+  }
+  await using ui = await testRender(() => {
+    const context = { renderer: useRenderer(), theme: colors, keymap: { layer: () => {} } } as unknown as Context
+    return <ChangesDialog context={context} state={state()} request={{ path: "/work/a.txt" }} close={() => {}} refresh={() => {}} />
+  }, { width: 128, height: 36 })
+  await ui.flush()
+  const frame = ui.captureCharFrame()
+  expect(frame).toContain("1 inferred change")
+  expect(frame.match(/\+10\s+-10/g)?.length).toBeGreaterThanOrEqual(3)
+  expect(frame).toContain("Deleted · Shell · Inferred")
+  expect(frame).toContain("Preview based on previously recorded content.")
+  expect(frame).not.toMatch(/\?|Partial|incomplete|Counts unknown/)
+  setState(view(false))
+  await ui.flush()
+  expect(ui.captureCharFrame()).toContain("File content unavailable.")
+  expect(ui.captureCharFrame()).not.toMatch(/\?|\+0|-0|Partial|incomplete|Counts unknown/)
+  ui.resize(38, 24)
+  await ui.flush()
+  expect(ui.captureCharFrame()).toContain("Shell · Inferred")
+  expect(ui.captureCharFrame().split("\n").every((row) => Bun.stringWidth(row) <= 38)).toBe(true)
 })

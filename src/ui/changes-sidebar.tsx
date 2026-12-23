@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
-import { sumStatistics } from "../core/history"
+import { displayedLines, sumStatistics } from "../core/history"
 import type { History, Statistics } from "../core/types"
 import { externalID, fileTree, sortFiles, visibleTree, type Folder, type Row } from "./file-tree"
 import { createMotionClock, createRollingStats, createRollingValue, type MotionClock } from "./motion"
@@ -10,16 +10,14 @@ import {
   type Context, type CountColumns, type HistoryProps,
 } from "./presentation"
 
-const countFormat = { hideZero: true, showUnknown: true }
+const countFormat = { hideZero: true }
 
 function Ratio(props: { context: Context; history: History; width: number }) {
   const theme = () => props.context.theme
-  // Include submitted-write estimates and reconstructed diffs so the ratio follows the displayed counts.
-  const added = () => props.history.additions + props.history.estimatedAdditions + props.history.reconstructedAdditions
-  const known = () => added() + props.history.deletions + props.history.estimatedDeletions + props.history.reconstructedDeletions
+  const lines = createMemo(() => displayedLines(props.history))
+  const known = () => lines().added + lines().removed
   const addedCells = () => {
-    const additions = added()
-    const deletions = props.history.deletions + props.history.estimatedDeletions + props.history.reconstructedDeletions
+    const { added: additions, removed: deletions } = lines()
     if (!additions) return 0
     if (!deletions) return props.width
     const rounded = Math.round(props.width * additions / known())
@@ -82,11 +80,9 @@ function SidebarRow(props: {
   // Flash and roll a row whenever its recorded change counts move, including
   // when a collapsed folder starts or stops contributing to the totals.
   const rolling = createRollingStats(() => props.stats, props.clock, (next, previous) => {
-    const added = (value: typeof next) =>
-      value.additions + value.estimatedAdditions + value.reconstructedAdditions
-    const removed = (value: typeof next) =>
-      value.deletions + value.estimatedDeletions + value.reconstructedDeletions
-    setTone(removed(next) - removed(previous) > added(next) - added(previous) ? "removed" : "added")
+    const current = displayedLines(next)
+    const prior = displayedLines(previous)
+    setTone(current.removed - prior.removed > current.added - prior.added ? "removed" : "added")
     flash.reset()
     props.clock.follow(flashTicker)
   })
@@ -151,8 +147,8 @@ export function ChangesSidebar(props: HistoryProps & { open: (path?: string) => 
     for (const row of hierarchy().roots.values()) collect(row)
     return stats
   })
-  // Size both columns before blanking known zeroes, even in a one-sided session.
-  const columns = createMemo(() => countColumns(statistics().values(), { showUnknown: true }))
+  // Share the visible column widths across files and collapsed folders.
+  const columns = createMemo(() => countColumns(statistics().values(), countFormat))
   const isCollapsed = (folder: Folder) => folder.chain.some((id) => collapsed().has(id))
   const rows = createMemo(() => visibleTree(hierarchy().roots, isCollapsed))
   const entries = createMemo(() => new Map(rows().map((row) => [row.id, row])))

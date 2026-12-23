@@ -1,3 +1,4 @@
+import { displayedLines } from "../core/history"
 import { MouseButton, RGBA, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core"
 import type { Plugin } from "@opencode/plugin/tui"
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
@@ -11,8 +12,8 @@ export type HistoryProps = { context: Context; state: HistoryState }
 export type PaneProps = { context: Context; focused: boolean; focus: () => void }
 type CountsProps = Pick<Statistics,
   "additions" | "deletions" | "estimatedAdditions" | "estimatedDeletions" | "reconstructedAdditions" |
-  "reconstructedDeletions" | "unknownAdditions" | "unknownDeletions">
-type CountFormat = { hideZero?: boolean; showUnknown?: boolean; width?: number }
+  "inferredAdditions" | "inferredDeletions" | "reconstructedDeletions" | "unknownAdditions" | "unknownDeletions">
+type CountFormat = { hideZero?: boolean; width?: number }
 export type CountColumns = { added: number; removed: number }
 
 export const visible = (text: string) => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "�")
@@ -178,42 +179,30 @@ const compactCounts = [3, 2, 1].map((maximumSignificantDigits) =>
 function fitCount(label: string, width: number) {
   if (width < 1) return ""
   if (label.length <= width) return label
-  // Keep the sign, the approximate marker and the unknown marker while replacing the value.
-  const sign = label[0] === "?" ? "" : label[0] ?? ""
-  const rest = label.slice(sign.length)
-  const estimated = rest.startsWith("~")
-  const suffix = rest.endsWith("?") ? "?" : ""
-  const value = Number(rest.slice(estimated ? 1 : 0, suffix ? -1 : undefined))
-  const budget = width - sign.length - suffix.length
-  if (budget < 1) return suffix || "…"
-  if (!Number.isFinite(value)) return suffix || "…"
+  const sign = label[0]
+  const value = Number(label.slice(label[1] === "~" ? 2 : 1))
+  const budget = width - 1
+  if (budget < 1 || !Number.isFinite(value)) return "…"
   // Compact and scientific forms are rounded, so they are marked approximate as well.
   for (const formatter of compactCounts) {
     const compact = formatter.format(value)
-    if (`~${compact}`.length <= budget) return `${sign}~${compact}${suffix}`
+    if (`~${compact}`.length <= budget) return `${sign}~${compact}`
   }
   for (const precision of [2, 1, 0]) {
     const scientific = value.toExponential(precision).replace("e+", "e")
-    if (`~${scientific}`.length <= budget) return `${sign}~${scientific}${suffix}`
+    if (`~${scientific}`.length <= budget) return `${sign}~${scientific}`
   }
-  return `${sign}…${suffix}`
+  return `${sign}…`
 }
 
 export function countLabels(stats: CountsProps & Pick<Statistics, "operations">, format: CountFormat = {}) {
-  function label(sign: string, exact: number, estimated: number, unknown: number) {
-    const known = exact + estimated
-    const approximate = estimated > 0
-    const marker = approximate ? "~" : ""
-    // Unknown counts are never hidden by an approximate value; both markers are shown.
-    if (unknown > 0) return known > 0 ? `${sign}${marker}${known}?` : "?"
-    if (known === 0) return format.hideZero ? "" : `${sign}${marker}${known}`
-    return `${sign}${marker}${known}`
+  const lines = displayedLines(stats)
+  function label(sign: string, known: number, estimated: number, unknown: number) {
+    if (!known && (format.hideZero || unknown > 0)) return ""
+    return `${sign}${estimated > 0 ? "~" : ""}${known}`
   }
-  // Reconstructed counts are exact by construction and are never shown with `~`.
-  const added = label("+", stats.additions + stats.reconstructedAdditions,
-    stats.estimatedAdditions, stats.unknownAdditions)
-  const removed = label("-", stats.deletions + stats.reconstructedDeletions,
-    stats.estimatedDeletions, stats.unknownDeletions)
+  const added = label("+", lines.added, stats.estimatedAdditions, stats.unknownAdditions)
+  const removed = label("-", lines.removed, stats.estimatedDeletions, stats.unknownDeletions)
   if (format.width === undefined) return { added, removed }
   const columns = fitCountColumns({ added: added.length, removed: removed.length }, format.width)
   return { added: fitCount(added, columns.added), removed: fitCount(removed, columns.removed) }
@@ -254,7 +243,7 @@ export function Counts(props: {
     return columns ? { added: fitCount(added, columns.added), removed: fitCount(removed, columns.removed) } : { added, removed }
   })
   return (
-    <box flexDirection="row" gap={1} flexShrink={0}>
+    <box height={1} flexDirection="row" gap={1} flexShrink={0}>
       <Show when={props.columns?.added ?? labels().added}>
         <text fg={props.context.theme.diff.highlight.added} width={props.columns?.added} selectable={props.selectable ?? true}
           wrapMode="none" textAlign="right">{labels().added}</text>
@@ -271,10 +260,21 @@ export function Totals(props: { context: Context; stats: Statistics; clock?: Mot
   const values = createRollingStats(() => props.stats, props.clock)
   return (
     <box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={1} minHeight={1} overflow="hidden">
-      <Counts context={props.context} stats={values()} format={{ hideZero: true, showUnknown: true }} />
+      <Counts context={props.context} stats={values()} format={{ hideZero: true }} />
       <text wrapMode="none" truncate fg={props.context.theme.text.muted}>{plural(values().operations, "edit")}</text>
     </box>
   )
+}
+
+function coverage(stats: Statistics & Pick<History, "diagnostics">, compact = false) {
+  const labels: string[] = []
+  if (stats.inferred) labels.push(compact ? `${stats.inferred} inferred` : plural(stats.inferred, "inferred change"))
+  const conflicts = stats.diagnostics?.conflicts ?? 0
+  if (conflicts) labels.push(plural(conflicts, "baseline conflict"))
+  const issues = stats.issues - (stats.reasons.baseline_conflict ?? 0)
+  if (issues > 0) labels.push(`${issues} incomplete`)
+  else if (stats.incomplete && !conflicts) labels.push(`${stats.incomplete} uncounted`)
+  return labels.join(" · ")
 }
 
 export function Summary(props: { context: Context; stats: Statistics; files?: number; width: number }) {
@@ -284,13 +284,13 @@ export function Summary(props: { context: Context; stats: Statistics; files?: nu
     const { files, stats, width } = props
     const counts = countsWidth(countLabels(stats, countsFormat))
     const caption = `${files === undefined ? "" : `${plural(files, "file")} · `}${plural(stats.operations, "edit")}`
-    const incomplete = stats.incomplete ? `Partial · ${stats.incomplete} incomplete` : ""
+    const incomplete = coverage(stats)
     const rebuiltCounts = stats.reconstructedAdditions || stats.reconstructedDeletions
       ? ` (+${stats.reconstructedAdditions}/-${stats.reconstructedDeletions})`
       : ""
     const rebuilt = stats.reconstructed ? `${stats.reconstructed} reconstructed${rebuiltCounts}` : ""
     const partial = [incomplete, rebuilt].filter(Boolean).join(" · ")
-    const short = [stats.incomplete ? `Partial ${stats.incomplete}` : "", stats.reconstructed ? `${stats.reconstructed} reconstructed` : ""]
+    const short = [coverage(stats, true), stats.reconstructed ? `${stats.reconstructed} reconstructed` : ""]
       .filter(Boolean).join(" · ")
     const needed = caption.length + (counts ? counts + 2 : 0)
     if (needed + (partial ? partial.length + 2 : 0) <= width) return { caption, status: partial, counts, gap: 2 }
@@ -308,7 +308,7 @@ export function Summary(props: { context: Context; stats: Statistics; files?: nu
         </Show>
         <Show when={layout().status}>
           {(label) => <text wrapMode="none" truncate minWidth={0} flexShrink={1}
-            fg={theme().text.feedback.warning.base}>{label()}</text>}
+            fg={theme().text.muted}>{label()}</text>}
         </Show>
       </box>
       <Show when={layout().below}>
@@ -335,11 +335,8 @@ export function HistoryStatus(props: HistoryProps & { history?: History; compact
           {value()}
         </text>}
       </Show>
-      <Show when={!props.compact && props.history?.incomplete}>
-        {(count) => <text fg={theme().text.muted}>{`Partial · ${count()} incomplete`}</text>}
-      </Show>
-      <Show when={!props.compact && props.history?.partialDiffs}>
-        {(count) => <text fg={theme().text.muted}>{plural(count(), "partial Diff")}</text>}
+      <Show when={!props.compact && props.history && coverage(props.history, !!props.history.incomplete)}>
+        {(label) => <text fg={theme().text.muted}>{label()}</text>}
       </Show>
       <Show when={!props.compact && props.history?.reconstructed}>
         {(count) => <text fg={theme().text.muted}>{`${count()} reconstructed from session history${

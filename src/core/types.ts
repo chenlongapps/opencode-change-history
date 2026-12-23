@@ -15,9 +15,10 @@ export type DiffQuality = "recorded" | "reconstructed" | "full" | "partial" | "m
  * - `derived`: computed from complete structured tool input (edit strings or patch chunks).
  * - `reconstructed`: computed from a verified before/after file state.
  * - `estimated`: the best available value, explicitly approximate and shown with `~`.
- * - `unknown`: no trustworthy value; shown with `?`.
+ * - `inferred`: a Shell operation measured from session evidence, kept outside exact totals.
+ * - `unknown`: no trustworthy value.
  */
-export type CountQuality = "recorded" | "derived" | "reconstructed" | "estimated" | "unknown"
+export type CountQuality = "recorded" | "derived" | "reconstructed" | "estimated" | "inferred" | "unknown"
 
 /**
  * Why a record has no exact counts. Codes are stable and safe to log; details never
@@ -99,7 +100,7 @@ export interface Change extends LineCounts {
   fragments?: string[]
   diffQuality: DiffQuality
   countsQuality?: CountQuality
-  source: "metadata" | "input" | "result" | "reconstructed"
+  source: "metadata" | "input" | "result" | "reconstructed" | "inferred"
   /** Machine-readable reason for an estimated or unknown count. */
   reason?: ReasonCode
   /** Short, content-free explanation safe for diagnostics and the UI. */
@@ -181,17 +182,23 @@ export interface HistoryDiagnostics {
 
 export interface Statistics {
   operations: number
-  /** Exact additions from recorded, derived or verified reconstructed data. */
+  /** Shell operations, including those without usable counts. */
+  inferred: number
+  inferredAdditions: number
+  inferredDeletions: number
+  /** Non-routine gaps or conflicts, counted once per operation. */
+  issues: number
+  /** Exact additions from recorded or derived data. */
   additions: number
-  /** Exact deletions from recorded, derived or verified reconstructed data. */
+  /** Exact deletions from recorded or derived data. */
   deletions: number
   /** Approximate additions; kept out of `additions`. */
   estimatedAdditions: number
   /** Approximate deletions; kept out of `deletions`. */
   estimatedDeletions: number
-  /** Subset of `additions` that was verified by reconstruction (informational only). */
+  /** Exact additions verified by reconstruction, separate from additions. */
   reconstructedAdditions: number
-  /** Subset of `deletions` that was verified by reconstruction (informational only). */
+  /** Exact deletions verified by reconstruction, separate from deletions. */
   reconstructedDeletions: number
   reconstructed: number
   unknownAdditions: number

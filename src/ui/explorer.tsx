@@ -8,7 +8,7 @@ import {
   inline, keepScrollPosition, latestChangeKind, leftClick, middleEllipsis, type PaneProps,
 } from "./presentation"
 
-const countFormat = { hideZero: true, showUnknown: true } as const
+const countFormat = { hideZero: true } as const
 
 export function createExplorer(files: () => readonly FileHistory[], directory: () => string) {
   const [mode, setMode] = createSignal<"Tree" | "List">("Tree")

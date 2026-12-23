@@ -6,7 +6,7 @@ import { lineCount, unifiedCounts } from "../src/core/diff"
 import { aggregate } from "../src/core/history"
 import { parseMessage } from "../src/core/parser"
 import { filePath } from "../src/core/paths"
-import { reconstructEvents, type ReconstructEvent } from "../src/core/reconstruct"
+import { reconstructEvents } from "../src/core/reconstruct"
 import { assistant, completed, user } from "./fixtures/messages"
 import {
   readWriteDirectory, readWriteMessages, v2PartialReadDirectory, v2PartialReadMessages,
@@ -240,11 +240,9 @@ test("a resource-limited coarse edit Diff is marked estimated, never exact", () 
   ]
   const parsed = messages.map((message) => parseMessage("ses_one", message))
   const events = parsed.flatMap((message, messageIndex) =>
-    message.events.map((event, eventIndex) => ({
-      order: messageIndex * 100 + eventIndex,
-      type: event.type,
-      ...(event.type === "change" ? { change: event.change } : { read: event.read }),
-    })) as ReconstructEvent[])
+    message.events.filter((event) => event.type !== "listing").map((event, eventIndex) => ({
+      ...event, order: messageIndex * 100 + eventIndex,
+    })))
   const output = reconstructEvents(events, { diffBudget: 10 })
   const edit = output.changes[0]
   expect(edit).toMatchObject({ countsQuality: "estimated", reason: "diff_budget_exceeded" })

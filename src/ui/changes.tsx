@@ -44,14 +44,14 @@ function FileHeader(props: {
 }) {
   const theme = () => props.context.theme
   const backHover = createHover()
-  const countsFormat = { hideZero: true, showUnknown: true } as const
+  const countsFormat = { hideZero: true } as const
   const layout = createMemo(() => {
     const { file, width } = props
     const label = plural(file.operations, "edit")
     const short = `${file.operations}e`
     const counts = countsWidth(countLabels(file, countsFormat))
-    const partial = file.incomplete || file.partialDiffs ? "Partial" : file.reconstructed ? "Reconstructed" : ""
-    const status = partial && width < short.length + partial.length + 7 ? "!" : partial
+    const partial = file.issues ? "Partial" : file.reconstructed ? "Reconstructed" : ""
+    const status = partial && width < short.length + partial.length + 7 ? "" : partial
     const reserved = 1 + (status ? status.length + 1 : 0)
     const statsWidth = label.length + counts + reserved
     const back = props.back ? (width >= 14 ? "‹ Files" : "‹") : ""
@@ -85,7 +85,7 @@ function FileHeader(props: {
           <Counts context={props.context} stats={props.file} format={{ ...countsFormat, width: layout().countWidth }} />
         </Show>
         <Show when={layout().status}>
-          <text flexShrink={0} wrapMode="none" fg={theme().text.feedback.warning.base}>{layout().status}</text>
+          <text flexShrink={0} wrapMode="none" fg={props.file.issues ? theme().text.feedback.warning.base : theme().text.muted}>{layout().status}</text>
         </Show>
       </box>
     </box>
